@@ -4,8 +4,9 @@
 // (applyControlWrite), so it cannot do anything the app itself would not.
 //
 // Wire format (JSON text frames):
-//   phone → app  {t:"sync"} | {t:"set", id, v}             (hello / ping are answered by the shell)
-//   app → phone  {t:"layout"} | {t:"state"} | {t:"graph"} | {t:"refused"}
+//   phone → app  {t:"sync"} | {t:"set", id, v} | {t:"plot", node, kind, sel, w, h} | {t:"plot", node:null}
+//                (hello / ping are answered by the shell)
+//   app → phone  {t:"layout"} | {t:"state"} | {t:"graph"} | {t:"plot"} | {t:"refused"}
 
 import type { DeviceModel } from "../models/types";
 import type { Plan } from "../core/plan";
@@ -18,6 +19,8 @@ import type { RemoteEvent, RemoteInfo } from "../core/platform";
 import { formatDb, formatPan } from "./inspector-format";
 import { applyControlWrite, controlLabel } from "./midi";
 import { t } from "../i18n";
+import { phoneDynKinds, phonePlot } from "./remote-plot";
+import { simSceneNumber } from "../core/sim-map-scene";
 
 export const REMOTE_PORT = 8765;
 /** How long a burst of plan edits is gathered before one state message goes out. */
@@ -32,9 +35,28 @@ export interface RemoteHooks {
   /** An applied write, after the mirror funnel: the app records and sends it like any edit. */
   onApplied(control: BoundControl, mirrored: boolean, keys: string[]): void;
   isLive(): boolean;
+  /** The unit's current scene pointer as it reports it, or null when none has been read. */
+  getScene(): number | null;
   onStatus(msg: string): void;
   /** The server went up or down: the menu item says which. */
   onRunningChanged(running: boolean): void;
+}
+
+/** The unit's scene pointer as its own display prints it: 01-63, 00 or P01-P07. */
+export function sceneText(raw: number | null): string | null {
+  const no = raw === null ? null : simSceneNumber(raw);
+  if (no === null) return null;
+  return no > 100 ? `P${String(no - 100).padStart(2, "0")}` : String(no).padStart(2, "0");
+}
+
+/** What a phone asked to see on its tuning screen. */
+interface PlotWatch {
+  node: string;
+  kind: unknown;
+  sel: unknown;
+  w: number;
+  h: number;
+  json: string;
 }
 
 /** The value as the phone prints it. */
@@ -57,6 +79,8 @@ export class RemoteControl {
   private values = new Map<string, number>();
   private texts = new Map<string, string>();
   private live: boolean | null = null;
+  private scene: string | null | undefined = undefined;
+  private plots = new Map<number, PlotWatch>();
   private graphJson = "";
   private layoutKey = "";
   private timer: ReturnType<typeof setTimeout> | null = null;
@@ -130,10 +154,20 @@ export class RemoteControl {
     }
     if (e.t === "leave") {
       this.clients.delete(e.client);
+      this.plots.delete(e.client);
       this.renderPanel();
       return;
     }
-    let msg: { t?: string; id?: unknown; v?: unknown };
+    let msg: {
+      t?: string;
+      id?: unknown;
+      v?: unknown;
+      node?: unknown;
+      kind?: unknown;
+      sel?: unknown;
+      w?: unknown;
+      h?: unknown;
+    };
     try {
       msg = JSON.parse(e.text) as typeof msg;
     } catch {
@@ -146,7 +180,28 @@ export class RemoteControl {
       this.sendSync();
     } else if (msg.t === "set" && typeof msg.id === "string" && typeof msg.v === "number" && Number.isFinite(msg.v)) {
       this.applySet(e.client, msg.id, msg.v);
+    } else if (msg.t === "plot") {
+      if (typeof msg.node !== "string") {
+        this.plots.delete(e.client);
+        return;
+      }
+      const w = Number(msg.w);
+      const h = Number(msg.h);
+      if (!Number.isFinite(w) || !Number.isFinite(h)) return;
+      this.plots.set(e.client, { node: msg.node, kind: msg.kind, sel: msg.sel, w, h, json: "" });
+      this.sendPlot(e.client);
     }
+  }
+
+  /** The tuning screen a phone has open, redrawn; sent only when it differs from the last one. */
+  private sendPlot(client: number): void {
+    const watch = this.plots.get(client);
+    if (!watch) return;
+    const plot = phonePlot(this.hooks.getModel(), this.hooks.getPlan(), watch, this.hooks.isLive());
+    const json = JSON.stringify(plot ?? { node: watch.node, kind: watch.kind, ops: null });
+    if (json === watch.json) return;
+    watch.json = json;
+    void remoteSend(`{"t":"plot",${json.slice(1)}`, client).catch(() => {});
   }
 
   /** One write from a phone, through the same gates a MIDI message passes (engine.ts `commit`). */
@@ -194,7 +249,10 @@ export class RemoteControl {
     const model = this.hooks.getModel();
     const plan = this.hooks.getPlan();
     const controls = bindAllControls(model, plan, this.hooks.cue);
-    const nodes = model.nodes.map((n) => ({ id: n.id, label: plan.nodeNames[n.id] || n.label, kind: n.kind }));
+    const nodes = model.nodes.map((n) => {
+      const dyn = phoneDynKinds(model, plan, n.id);
+      return { id: n.id, label: plan.nodeNames[n.id] || n.label, kind: n.kind, ...(dyn.length ? { dyn } : {}) };
+    });
     void this.send({
       t: "layout",
       nodes,
@@ -209,6 +267,8 @@ export class RemoteControl {
     });
     this.layoutKey = controls.map((c) => c.id).join(",");
     this.live = null;
+    this.scene = undefined;
+    for (const watch of this.plots.values()) watch.json = "";
     this.flush();
   }
 
@@ -236,10 +296,13 @@ export class RemoteControl {
       }
     }
     const live = this.hooks.isLive();
-    if (any || live !== this.live) {
+    const scene = sceneText(this.hooks.getScene());
+    if (any || live !== this.live || scene !== this.scene) {
       this.live = live;
-      void this.send({ t: "state", v, x, live });
+      this.scene = scene;
+      void this.send({ t: "state", v, x, live, scene });
     }
+    for (const client of this.plots.keys()) this.sendPlot(client);
     const graph = JSON.stringify(graphOf(model, plan));
     if (graph !== this.graphJson) {
       this.graphJson = graph;

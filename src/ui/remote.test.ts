@@ -30,12 +30,15 @@ import { getModel } from "../models";
 import { defaultPlan } from "../models/initial-state";
 import type { Plan } from "../core/plan";
 import { sendConnection } from "../core/plan";
-import { graphOf, RemoteControl } from "./remote";
+import { graphOf, RemoteControl, sceneText } from "./remote";
 import type { RemoteHooks } from "./remote";
 
 type Msg = { t: string; [k: string]: unknown };
 const messages = (): Msg[] => mocks.sent.map((s) => JSON.parse(s.text) as Msg);
-const last = <T = Msg>(t: string): T => messages().filter((m) => m.t === t).at(-1) as unknown as T;
+const last = <T = Msg>(t: string): T =>
+  messages()
+    .filter((m) => m.t === t)
+    .at(-1) as unknown as T;
 
 describe("RemoteControl", () => {
   let plan: Plan;
@@ -59,6 +62,7 @@ describe("RemoteControl", () => {
         remote.planChanged();
       },
       isLive: () => true,
+      getScene: () => 4,
       onStatus: () => {},
       onRunningChanged: () => {},
     };
@@ -125,6 +129,49 @@ describe("RemoteControl", () => {
     fromPhone({ t: "set", id: "ch1/level", v: "loud" });
     expect(applied).toEqual([]);
   });
+  it("lists each node's tuning screens and sends the current scene", () => {
+    fromPhone({ t: "sync" });
+    const layout = last<{ nodes: { id: string; dyn?: string[] }[] }>("layout");
+    expect(layout.nodes.find((n) => n.id === "ch1")?.dyn).toEqual(["gate", "comp", "eq"]);
+    expect(layout.nodes.find((n) => n.id === "bus.stereo")?.dyn).toEqual(["eq"]);
+    expect(layout.nodes.find((n) => n.id === "bus.fx1")?.dyn).toBeUndefined();
+    expect(last("state")).toMatchObject({ scene: "05" });
+  });
+
+  it("draws the tuning screen a phone opens, and redraws it when a value moves", () => {
+    fromPhone({ t: "sync" });
+    fromPhone({ t: "plot", node: "ch1", kind: "comp", w: 360, h: 240 });
+    const first = last<{ fields: string[]; ops: unknown[][]; title: string }>("plot");
+    expect(first.fields).toContain("ch1/threshold@comp");
+    expect(first.ops.some((op) => op[0] === "lineTo")).toBe(true);
+    expect(first.ops.some((op) => op[0] === "fillText")).toBe(true);
+    fromPhone({ t: "set", id: "ch1/threshold@comp", v: 0.9 });
+    vi.advanceTimersByTime(100);
+    const second = last<{ ops: unknown[][] }>("plot");
+    expect(JSON.stringify(second.ops)).not.toBe(JSON.stringify(first.ops));
+    const count = messages().filter((m) => m.t === "plot").length;
+    fromPhone({ t: "set", id: "ch1/level", v: 0.3 });
+    vi.advanceTimersByTime(100);
+    expect(messages().filter((m) => m.t === "plot").length).toBe(count);
+  });
+
+  it("shows the EQ band the phone picked, and stops drawing once the screen closes", () => {
+    fromPhone({ t: "plot", node: "ch1", kind: "eq", sel: 2, w: 360, h: 240 });
+    const plot = last<{ fields: string[]; bands: string[]; sel: number }>("plot");
+    expect(plot.sel).toBe(2);
+    expect(plot.bands).toHaveLength(4);
+    expect(plot.fields.every((id) => id.endsWith("@eq.highMid"))).toBe(true);
+    fromPhone({ t: "plot", node: null });
+    const count = messages().filter((m) => m.t === "plot").length;
+    fromPhone({ t: "set", id: "ch1/gain@eq.highMid", v: 0.9 });
+    vi.advanceTimersByTime(100);
+    expect(messages().filter((m) => m.t === "plot").length).toBe(count);
+  });
+
+  it("answers a screen the node does not have with an empty plot", () => {
+    fromPhone({ t: "plot", node: "bus.fx1", kind: "gate", w: 360, h: 240 });
+    expect(last("plot")).toMatchObject({ node: "bus.fx1", ops: null });
+  });
 });
 
 describe("graphOf", () => {
@@ -138,5 +185,15 @@ describe("graphOf", () => {
     const h = graphOf(getModel("URX44"), plan);
     expect(h.nodes.some((n) => n.id === someNode)).toBe(false);
     expect(h.wires.some((w) => w.from === someNode || w.to === someNode)).toBe(false);
+  });
+});
+
+describe("sceneText", () => {
+  it("prints a scene pointer the way the unit's display does", () => {
+    expect(sceneText(0)).toBe("01");
+    expect(sceneText(62)).toBe("63");
+    expect(sceneText(0x8000)).toBe("00");
+    expect(sceneText(0x8003)).toBe("P03");
+    expect(sceneText(null)).toBeNull();
   });
 });

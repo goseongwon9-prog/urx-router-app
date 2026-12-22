@@ -1926,6 +1926,7 @@ function takeUnitStateNotify(paramId: number, y: number, value: number): boolean
     sceneVersions.current++;
     unitScene = { ...unitScene, current: value };
     simView?.unitStateChanged();
+    remote?.planChanged();
     return true;
   }
   if (paramId === PARAMS.SCENE_CURSOR.id) {
@@ -2002,6 +2003,7 @@ function rereadScenePointers(): void {
       if (sceneVersions.current === since.current) unitScene = { ...unitScene, current };
       if (sceneVersions.cursor === since.cursor && cursor !== unitScene.cursor) takeUnitCursor(cursor);
       simView?.unitStateChanged();
+      remote?.planChanged();
     })
     .catch((err: unknown) => stopLiveOnError(err));
 }
@@ -6985,6 +6987,7 @@ if (!DEMO) {
     blocked: externalBlocked,
     onApplied: (control, mirrored, keys) => applyExternalEdit("remote", control, mirrored, keys),
     isLive: () => liveSessionUp,
+    getScene: () => unitScene.current,
     onStatus: (msg) => setStatus(msg),
     onRunningChanged: (on) => {
       $("btn-remote").textContent = on ? t().remote.menuItemOn : t().remote.menuItem;

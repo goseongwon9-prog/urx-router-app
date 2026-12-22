@@ -56,14 +56,16 @@ URX44를 연결한 컴퓨터의 URX Router를 **휴대폰으로 조작**한다.
 | `{"t":"ping"}` | Rust가 `pong`으로 답한다. 페이지가 5초마다 보낸다 |
 | `{"t":"sync"}` | 앱이 `layout`, `state`(전체), `graph`를 보낸다 |
 | `{"t":"set","id":"ch1/level@bus.mix1","v":0.62}` | 값은 0..1로 정규화한 값이다 |
+| `{"t":"plot","node":"ch1","kind":"comp","sel":0,"w":362,"h":224}` | 조정 화면을 연다. 앱은 그 폰에 `plot`을 보내고, 값이 바뀔 때마다 다시 보낸다. `kind`는 gate/comp/eq/ducker, `sel`은 EQ 밴드(0~3). `{"t":"plot","node":null}`로 닫는다 |
 
 앱 → 폰:
 
 | 메시지 | 내용 |
 |---|---|
-| `layout` | `{nodes:[{id,label,kind}], controls:[{id,node,param,scope,kind,label}]}`. 모델이나 컨트롤 집합이 바뀌면 다시 보낸다 |
-| `state` | `{v:{id:0..1}, x:{id:"표시 문자열"}, live:bool}`. 변경분만 보내고, 처음에는 전체를 보낸다 |
+| `layout` | `{nodes:[{id,label,kind,dyn?}], controls:[{id,node,param,scope,kind,label}]}`. `dyn`은 그 노드에 있는 조정 화면 목록이다(`["gate","comp","eq"]`). 모델이나 컨트롤 집합이 바뀌면 다시 보낸다 |
+| `state` | `{v:{id:0..1}, x:{id:"표시 문자열"}, live:bool, scene:"05"|"P03"|null}`. `scene`은 장비의 현재 씬 번호다(읽은 적 없으면 null). 변경분만 보내고, 처음에는 전체를 보낸다 |
 | `graph` | `{nodes:[{id,label,sub?,column,y}], wires:[{from,to,on,tap?}]}`. `tap`은 `params.tap`("pre"/"post")을 그대로 보낸다. PRE는 점선, POST나 항상 POST인 선은 실선, 꺼진 송출(`on:false`)은 가늘고 흐린 실선으로 그린다. 노드는 숨김(`plan.hidden`)을 빼고 보낸다. `column`은 input/channel/bus/output, `y`는 `plan.positions[id].y`(열 안 순서용). 선은 `plan.connections`의 `"node:port"`에서 노드 id만 쓴다 |
+| `plot` | `{node,kind,sel,w,h,title,off,hint,bands?,fields:[id],ops:[...]}`. `ops`는 앱 조정 화면의 그리기 코드가 기록용 캔버스에 남긴 호출 목록이다(`["=",속성,값]` 또는 `[메서드,...인자]`). 폰은 그대로 다시 그린다. 그 노드에 없는 화면이면 `ops:null` |
 | `refused` | `{id, msg}`. 차단 사유를 담는다(`blocked()`·`refuses()` 결과) |
 
 컨트롤 id 규칙(`src/core/midi/controls.ts`):
@@ -100,7 +102,11 @@ URX44를 연결한 컴퓨터의 URX Router를 **휴대폰으로 조작**한다.
 - [x] i18n `en.ts`/`ja.ts` `remote` 절 (사용자 문서 `docs/{en,ja}`는 아직)
 - [x] vitest `src/ui/remote.test.ts` (sync·set·거절·잘못된 메시지·graphOf)
 - [ ] Windows 실기 테스트 (URX44 + 폰)
+- [x] GATE/COMP/EQ/DUCKER 조정 화면 (12-22): 상세 시트 위쪽 「전체 / GATE / COMP / EQ」. 그래프는 `src/ui/remote-plot.ts`가 앱 조정 화면 코드(`dyn-registry.ts`)로 그린 호출을 보내 폰이 다시 그린다. EQ는 밴드 4개 전환. 그래프 아래에 그 화면의 값, 「설정」에 나머지(Auto Makeup, 1-knob, Band ON 등)
+- [x] 머리말에 장비의 현재 씬 번호(`SCENE 05`) (12-22)
+- [ ] 조정 화면 다듬기: 그래프를 손가락으로 끌어 Threshold·EQ 밴드 조정, GR 미터·입력 점(미터 구독 필요), GEQ(그래프 없음) 화면
 - [ ] 2단계(B): 카탈로그 밖 조작 (씬 리콜, Input Source, Output Patch, 라우팅 선 편집, 샘플레이트)
+- [ ] APK 단계 보안: PC 화면 QR로 긴 무작위 키를 넘겨 메시지 전체를 암호화(AES-GCM), PIN 실패 잠금을 기기별로. 브라우저는 `http://`에서 `crypto.subtle`을 못 쓰므로 페이지 단계에서는 불가(12-22 결정)
 - [ ] 3단계: Android APK (Tauri Android 또는 WebView 래퍼). 자동 재연결, 여러 기기 동시 접속 다듬기
 - [ ] 레벨 미터 표시 (`vd_meters_subscribe` 재사용 검토)
 
@@ -149,6 +155,8 @@ URX44를 연결한 컴퓨터의 URX Router를 **휴대폰으로 조작**한다.
 | PIN 없이도 페이지 파일(GET /)은 받아 감 | 없음 | 값은 PIN 뒤에만 있다 |
 | PIN 무작위 대입 | 사실상 없음 | 6자리, 실패마다 1초 지연, 10회 제한 |
 
+- **카페·연습실**: 공용 와이파이에 직접 붙이지 않는다(대개 기기 간 통신이 막혀 있고, 「공용」 허용은 포트를 모두에게 연다). **폰 핫스팟에 PC를 연결**해 쓴다. 인터넷은 필요 없다. Windows가 그 망을 「공용」으로 잡으면 그 망만 「개인」으로 바꾼다.
+- 블루투스 테더링(PAN)도 IP망이라 코드 변경 없이 동작한다. 블루투스 전용 통신으로 바꾸는 것은 폰 브라우저 미지원·PC 쪽 GATT 서버·BLE 대역폭 때문에 하지 않는다(12-22 검토).
 - Node.js가 따로 네트워크 허용을 물으면 거부해도 된다. 폰은 앱의 8765 포트로만 붙는다.
 - 다 쓰면 Phone remote를 끈다. 규칙을 지우려면 「Windows 방화벽을 통해 앱 허용」에서 제거한다. 개발 모드 실행 파일은 `src-tauri/target/debug/` 안에 있어서, 릴리스 빌드는 처음 실행할 때 다시 묻는다.
 
@@ -213,12 +221,14 @@ cargo fmt && pnpm format                    # 커밋 전
 | 카탈로그 전체 + 자동 UI | 「URX Router에서 되는 건 폰에서도 전부」라는 요구를 만족한다. 새 컨트롤이 생기면 폰도 자동으로 따라간다 |
 | 값 쓰기는 MIDI와 같은 경로(bindControl → set → 미러 → markChanged)를 쓴다 | 링크된 페어, 인서트 FX 미러, 잠금, 실행 중 차단을 그대로 물려받는다. 따로 만들면 어긋난다 |
 | 도식은 앱 SVG를 복사하지 않고 데이터(graph)만 보내 폰에서 4열 압축 배치로 그린다 | 앱 캔버스는 폰보다 훨씬 넓어 통째로 축소하면 글씨를 읽을 수 없다. 열 안 순서는 plan 좌표를 따른다 |
+| 조정 화면 그래프는 앱이 그린 캔버스 호출을 기록해 보내고 폰이 재생한다 | 커브 계산(니, 게이트 범위, EQ 응답)을 폰에 다시 짜면 앱과 어긋난다. 같은 코드가 두 화면을 그린다. 폰 페이지는 빌드 없이 Rust에 포함된 HTML 한 장으로 유지된다 |
 | 레이어 전환 시 스트립 DOM을 유지하고 id만 다시 바인딩한다 | 다시 그리지 않고 CSS transform 전환으로 미끄러지게 하기 위해서다. 이것이 이 프로젝트의 핵심 체감이다 |
 
 ## 7. 알려진 문제·메모
 
 - ⏸ 실제 장비·폰으로는 아직 한 번도 돌려 보지 않았다(12-22 기준, 단위 테스트와 데모 페이지만 확인).
 - 도식의 선 ON/OFF는 `params.on !== false`로 정했다. 송출 레벨 -∞는 아직 반영하지 않는다.
-- 상세 시트는 그래프 없이 숫자만 보인다. EQ·COMP·GATE 전용 화면(앱 `dyn-plot.ts`·`dyn-freq-plot.ts` 재사용)은 다음 후보다.
+- 조정 화면 그래프 메시지는 EQ가 약 11KB, COMP 6KB, GATE 3KB다. 슬라이더를 끄는 동안 40ms마다 다시 보낸다.
+- 프리셋: 앱에는 COMP/EQ/GATE 프리셋 저장소가 없다. 장비 씬은 현재 번호와 커서만 읽고(`PARAMS.CURRENT_SCENE`·`SCENE_CURSOR`는 readOnly), 저장·리콜은 앱에도 없다. 씬 이름은 읽지 않는다. 앱의 저장 단위는 plan 파일(`.json`)이고, 현재 파일 이름은 따로 기억하지 않는다(`dirty` 플래그만 있음).
 - 서버에 동시 연결 수 상한이 없고, PIN 10회 실패 잠금은 서버 전체에 걸린다(4-3).
 - `lan_addresses()`는 기본 경로 인터페이스 하나만 준다. VPN이 켜져 있으면 엉뚱한 IP가 나올 수 있다.

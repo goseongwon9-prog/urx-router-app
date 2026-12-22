@@ -584,6 +584,43 @@
         flex: 0 0 38%;
         font-size: 13px;
       }
+      .sheetseg,
+      .bandseg {
+        margin: 4px 0 8px;
+      }
+      .sheetseg button,
+      .bandseg button {
+        flex: 1;
+      }
+      .bandseg:empty {
+        display: none;
+      }
+      .plot {
+        margin: 6px 0 2px;
+        border-radius: 10px;
+        background: var(--panel);
+        overflow: hidden;
+        transition: opacity 0.25s;
+      }
+      .plot.off {
+        opacity: 0.45;
+      }
+      .plot canvas {
+        display: block;
+      }
+      .plotnote {
+        min-height: 16px;
+        font-size: 12px;
+        color: var(--dim);
+      }
+      #scene {
+        position: absolute;
+        right: 92px;
+        top: 12px;
+        font-size: 11px;
+        color: var(--dim);
+        letter-spacing: 0.4px;
+      }
       .row .val {
         flex: 0 0 64px;
         text-align: right;
@@ -866,7 +903,7 @@
     <div id="head">
       <div id="top"><span class="dot" id="conn"></span><span id="title">URX Remote</span></div>
       <div id="tabs"><div id="pill"></div></div>
-      <span id="live">LIVE OFF</span>
+      <span id="scene"></span><span id="live">LIVE OFF</span>
     </div>
     <div id="hint"></div>
     <div id="mixer" class="page">
@@ -936,7 +973,7 @@
 
       // ---- connection --------------------------------------------------------
       function connect() {
-        if (DEMO) return demo();
+        if (DEMO) return window.URX_FIXTURE ? fixture() : demo();
         const ws = new WebSocket(`ws://${location.host}/ws`);
         S.ws = ws;
         ws.onopen = () => ws.send(JSON.stringify({ t: "hello", pin: localStorage.getItem("urxPin") || "" }));
@@ -975,11 +1012,15 @@
             for (const [id, v] of Object.entries(m.v)) if (!held.has(id)) S.values[id] = v;
             Object.assign(S.texts, m.x || {});
             if (m.live !== undefined) setLive(m.live);
+            if (m.scene !== undefined) $("scene").textContent = m.scene ? "SCENE " + m.scene : "";
             for (const id of Object.keys(m.v)) if (!held.has(id)) refresh(id);
             break;
           case "graph":
             S.graph = m;
             drawGraph();
+            break;
+          case "plot":
+            showPlot(m);
             break;
           case "refused":
             toast(m.msg || "적용되지 않았습니다");
@@ -1690,16 +1731,58 @@
         return c.scope.split(".")[0].toUpperCase();
       }
       let sheetWidgets = [];
-      function openNode(node) {
+      const DYN_NAMES = { gate: "GATE", comp: "COMP", eq: "EQ", ducker: "DUCKER" };
+      const nodeDyn = (node) => (S.nodes.find((n) => n.id === node) || {}).dyn || [];
+      function clearSheet() {
         sheetWidgets.forEach((w) => w.bind(null));
         sheetWidgets = [];
+        if (dynView) dynView.widgets.forEach((w) => w.bind(null));
+        $("sheetBody").textContent = "";
+        if (dynView) send({ t: "plot", node: null });
+        dynView = null;
+      }
+      // Title, close, and the node's screens: everything (전체) or one processor's tuning screen.
+      function sheetHead(node, view) {
         const body = $("sheetBody");
-        body.textContent = "";
         const h = el("h2", "", nodeLabel(node));
         const x = el("button", "", "×");
         x.onclick = closeSheet;
         h.append(x);
         body.append(h);
+        const kinds = nodeDyn(node);
+        if (!kinds.length) return;
+        const seg = el("div", "seg sheetseg");
+        for (const k of [null, ...kinds]) {
+          const b = el("button", k === view ? "on" : "", k ? DYN_NAMES[k] || k.toUpperCase() : "전체");
+          b.onclick = () => (k ? openDyn(node, k, 0) : openNode(node));
+          seg.append(b);
+        }
+        body.append(seg);
+      }
+      function controlRow(c, parent, list) {
+        const r = el("div", "row");
+        r.append(el("span", "lbl", shortLabel(c)));
+        parent.append(r);
+        if (c.kind === "toggle") {
+          const t = toggle("ON", c.param === "tap" ? "pre" : c.param === "cue" ? "cue" : "");
+          t.invert = c.param === "mute";
+          r.append(t.el);
+          t.bind(c.id);
+          list.push(t);
+        } else {
+          const s = hslider();
+          const v = readout();
+          v.el.className = "val";
+          r.append(s.el, v.el);
+          s.bind(c.id);
+          v.bind(c.id);
+          list.push(s, v);
+        }
+      }
+      function openNode(node) {
+        clearSheet();
+        const body = $("sheetBody");
+        sheetHead(node, null);
         const groups = new Map();
         for (const c of S.controls.values())
           if (c.node === node) {
@@ -1710,28 +1793,103 @@
         $("sheet").classList.add("open");
         for (const [g, cs] of groups) {
           body.append(el("h3", "", g));
-          for (const c of cs) {
-            const r = el("div", "row");
-            r.append(el("span", "lbl", shortLabel(c)));
-            body.append(r);
-            if (c.kind === "toggle") {
-              const t = toggle("ON", c.param === "tap" ? "pre" : c.param === "cue" ? "cue" : "");
-              t.invert = c.param === "mute";
-              r.append(t.el);
-              t.bind(c.id);
-              sheetWidgets.push(t);
-            } else {
-              const s = hslider();
-              const v = readout();
-              v.el.className = "val";
-              r.append(s.el, v.el);
-              s.bind(c.id);
-              v.bind(c.id);
-              sheetWidgets.push(s, v);
-            }
-          }
+          for (const c of cs) controlRow(c, body, sheetWidgets);
         }
         requestAnimationFrame(() => sheetWidgets.forEach((w) => w.update()));
+      }
+
+      // ---- tuning screens: the app draws the plot with its own code and sends the drawing calls;
+      // the phone replays them, so a curve here is the curve on the computer's screen. ----
+      let dynView = null;
+      function openDyn(node, kind, sel) {
+        clearSheet();
+        const body = $("sheetBody");
+        sheetHead(node, kind);
+        const on = [...S.controls.values()].find((c) => c.node === node && c.param === kind + "On");
+        if (on) controlRow(on, body, sheetWidgets);
+        const wrap = el("div", "plot");
+        const cv = document.createElement("canvas");
+        wrap.append(cv);
+        const note = el("div", "plotnote");
+        const bands = el("div", "seg bandseg");
+        const fields = el("div", "");
+        body.append(wrap, note, bands, fields);
+        dynView = { node, kind, sel, wrap, cv, note, bands, fields, widgets: [], key: "", bandKey: "" };
+        $("sheet").classList.add("open");
+        requestAnimationFrame(() => {
+          sheetWidgets.forEach((w) => w.update());
+          requestPlot();
+        });
+      }
+      function requestPlot() {
+        const v = dynView;
+        if (!v) return;
+        const w = v.wrap.clientWidth;
+        const h = Math.round(Math.min(w * 0.62, innerHeight * (landscape() ? 0.55 : 0.34)));
+        v.wrap.style.height = h + "px";
+        const req = { t: "plot", node: v.node, kind: v.kind, sel: v.sel, w, h };
+        if (!DEMO) return send(req);
+        const fx = window.URX_FIXTURE && window.URX_FIXTURE.plots[`${v.node}/${v.kind}/${v.sel}`];
+        if (fx) setTimeout(() => onMessage({ ...fx, t: "plot" }));
+      }
+      function replay(c, ops) {
+        for (const op of ops) {
+          if (op[0] === "=") c[op[1]] = op[2];
+          else if (typeof c[op[0]] === "function") c[op[0]](...op.slice(1));
+        }
+      }
+      function showPlot(m) {
+        const v = dynView;
+        if (!v || m.node !== v.node || m.kind !== v.kind) return;
+        if (!m.ops) {
+          v.note.textContent = "이 노드에는 없는 화면입니다.";
+          return;
+        }
+        const dpr = Math.min(devicePixelRatio || 1, 3);
+        v.cv.style.width = m.w + "px";
+        v.cv.style.height = m.h + "px";
+        v.cv.width = Math.round(m.w * dpr);
+        v.cv.height = Math.round(m.h * dpr);
+        const c = v.cv.getContext("2d");
+        c.setTransform(dpr, 0, 0, dpr, 0, 0);
+        c.clearRect(0, 0, m.w, m.h);
+        replay(c, m.ops);
+        v.wrap.classList.toggle("off", !!m.off);
+        v.note.textContent = m.off || "";
+        const bandKey = (m.bands || []).join(",") + "/" + m.sel;
+        if (bandKey !== v.bandKey) {
+          v.bandKey = bandKey;
+          v.bands.textContent = "";
+          (m.bands || []).forEach((b, i) => {
+            const btn = el("button", i === m.sel ? "on" : "", b);
+            btn.onclick = () => {
+              v.sel = i;
+              requestPlot();
+            };
+            v.bands.append(btn);
+          });
+        }
+        // The screen's fields, then the rest of the processor's catalogue (band on, auto makeup…).
+        const key = m.fields.join(",");
+        if (key === v.key) return;
+        v.key = key;
+        v.widgets.forEach((w) => w.bind(null));
+        v.widgets = [];
+        v.fields.textContent = "";
+        const scope = (S.controls.get(m.fields[0]) || {}).scope;
+        for (const id of m.fields) if (S.controls.has(id)) controlRow(S.controls.get(id), v.fields, v.widgets);
+        const rest = [...S.controls.values()].filter(
+          (c) =>
+            c.node === v.node &&
+            !m.fields.includes(c.id) &&
+            c.param !== v.kind + "On" &&
+            (c.scope === scope || c.scope === v.kind),
+        );
+        if (rest.length) {
+          v.fields.append(el("h3", "", "설정"));
+          for (const c of rest) controlRow(c, v.fields, v.widgets);
+        }
+        requestAnimationFrame(() => v.widgets.forEach((w) => w.update()));
       }
       function shortLabel(c) {
         const l = c.label || c.id;
@@ -1740,6 +1898,8 @@
       }
       function closeSheet() {
         $("sheet").classList.remove("open");
+        if (dynView) send({ t: "plot", node: null });
+        dynView = null;
       }
       $("sheet").onclick = (e) => {
         if (e.target === $("sheet")) closeSheet();
@@ -1764,6 +1924,7 @@
         }
         for (const set of subs.values()) for (const w of set) w.update();
         movePill();
+        if (dynView) requestPlot();
       });
 
       // ---- demo data (?demo): what a URX44 sends, for looking at the page alone ----
@@ -1810,6 +1971,12 @@
           w.tap = v ? "pre" : "post";
           if (S.layer === "graph") drawGraph();
         }
+      }
+      // A recorded session (?demo with window.URX_FIXTURE set before load): the app's own messages.
+      function fixture() {
+        for (const m of window.URX_FIXTURE.messages) onMessage(m);
+        setConn(true);
+        if (Q.get("node") && Q.get("kind")) openDyn(Q.get("node"), Q.get("kind"), Number(Q.get("sel")) || 0);
       }
       function demo() {
         const ch = [
