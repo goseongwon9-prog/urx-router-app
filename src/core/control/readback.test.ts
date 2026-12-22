@@ -3274,8 +3274,17 @@ describe("applyDeviceState and the recorder's Track Count", () => {
     expect(vi.mocked(vdGet).mock.calls.some(([id]) => id === PARAMS.SD_REC_TRACK_COUNT.id)).toBe(false);
   });
 
-  it.each([0, 9])("leaves the SD Rec header unread on raw %i, holding the plan's count", async (raw) => {
-    const { result, target } = await read(raw);
+  // Raw 0 is the unit's "no Track Count selected" (a URX44 without a microSD card answers it):
+  // an answer, so the read fails nothing and the plan holds no count rather than its own.
+  it("reads raw 0 as no Track Count, failing nothing and holding none", async () => {
+    const { result, target } = await read(0);
+    expect(result.errors).toEqual([]);
+    expect([...result.unreadNodes]).toEqual([]);
+    expect(target.nodeParams["out.sdrec"]?.sdRecTrackCount).toBeUndefined();
+  });
+
+  it("leaves the SD Rec header unread on a raw past the counts, holding the plan's count", async () => {
+    const { result, target } = await read(9);
     expect(result.errors).toEqual([
       expect.stringContaining(`broker-bad-response: ${PARAMS.SD_REC_TRACK_COUNT.id}:0:0`),
     ]);

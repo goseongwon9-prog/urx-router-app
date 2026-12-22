@@ -1846,8 +1846,24 @@ async function readPass(
       plan.nodeParams["out.sdrec"] = { ...plan.nodeParams["out.sdrec"], sdRecTrackCount: raw * 2 };
       applied++;
     } catch (e) {
-      failed.add("out.sdrec");
-      errors.push(`SD Rec track count: ${e instanceof Error ? e.message : String(e)}`);
+      // Raw 0 is the unit's own "no Track Count selected" (a URX44 with no microSD card
+      // answers it), outside the package's 2..16 codec. It is an answer, not a failed read:
+      // the plan holds no count, the same as a unit that never reported one. 839 is never
+      // written, so leaving it unset cannot reach the unit, and Live sync is not refused
+      // for a value it never sends. A settings file (a source with no `setting`) carrying 0
+      // stays a failure: what a file holds there is not the unit's answer.
+      if (
+        e instanceof RefusedReadingError &&
+        source.setting !== undefined &&
+        (await source.get(PARAMS.SD_REC_TRACK_COUNT.id, 0, 0).catch(() => undefined)) === 0
+      ) {
+        const { sdRecTrackCount: _none, ...rest } = plan.nodeParams["out.sdrec"] ?? {};
+        plan.nodeParams["out.sdrec"] = rest;
+        applied++;
+      } else {
+        failed.add("out.sdrec");
+        errors.push(`SD Rec track count: ${e instanceof Error ? e.message : String(e)}`);
+      }
     }
   }
   // A node is unread when a body group or an exclusive selector tried it and at

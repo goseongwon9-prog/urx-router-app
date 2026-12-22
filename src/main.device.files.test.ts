@@ -1073,7 +1073,7 @@ describe("importing a settings file", () => {
 
     // A Track Count read after an undo that fails says so, and names the undo rather than a write:
     // here the session had not sent the rate the undo took back, so no rate went out at all. The
-    // unit holds a count the read refuses, as it does after a write outside the count's range.
+    // unit holds a raw past the counts, which the read refuses (raw 0, no count selected, is an answer).
     it("reports a failed Track Count read after undoing a rate the session had not sent", SLOW, async () => {
       let release = (): void => {};
       const held = new Promise<void>((resolve) => (release = resolve));
@@ -1085,7 +1085,7 @@ describe("importing a settings file", () => {
         false,
         undefined,
         (a, unitHolds) => {
-          if (a.paramId === OSC && holding) unitHolds.set(`${COUNT}/0/0`, 0);
+          if (a.paramId === OSC && holding) unitHolds.set(`${COUNT}/0/0`, 9);
         },
         (a) => (holding && a.paramId === OSC ? held : undefined),
       );
