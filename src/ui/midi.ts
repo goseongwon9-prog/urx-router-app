@@ -96,6 +96,44 @@ function mirrorCarries(model: DeviceModel, plan: Plan, control: BoundControl): b
   return w.param !== "pan" || isBalLinkedPair(model, plan, control.node);
 }
 
+/** After a control's `set` changed the plan: run the same funnel a console edit does, BOTH of its
+ *  mirrors, and name the contest keys the write asserted. Shared by every external surface (the
+ *  MIDI desk, the phone remote) so none of them can split a linked pair the others keep whole.
+ *  Not for a [CUE], which is outside the plan. */
+export function applyControlWrite(
+  model: DeviceModel,
+  plan: Plan,
+  control: BoundControl,
+): { mirrored: boolean; keys: string[] } {
+  // A linked pair holds one insert effect — one effect, one device slot — so a write that
+  // skipped that mirror splits the pair: the plan holds two answers and the next flush emits
+  // both, one per instance.
+  const pairMirrored = mirrorLinkedPair(model, plan, control.node);
+  // The insert-FX half runs for every control, not only the bypass: the effect's own parameter
+  // mappings write the same shared values and were splitting the pair the same way.
+  const insFxMirrored = mirrorLinkedInsertFx(model, plan, control.node);
+  // What this apply asserted, the same rule the UI and CONSOLE funnels follow: the control's own
+  // key, plus the partner's copy of it where the mirror carries that key, plus the insert-FX
+  // mirror's three.
+  const partner = partnerChannel(model, control.node);
+  const keys = [
+    ...appliedKeys(plan, control, control.node),
+    ...(pairMirrored && partner && mirrorCarries(model, plan, control) ? appliedKeys(plan, control, partner) : []),
+  ];
+  if (insFxMirrored && partner) for (const k of INSERT_FX_PAIR_KEYS) keys.push(nodeParamContestPath(partner, k));
+  // A HI-Z write that lowered A.Gain to the HI-Z ceiling asserted the gain as well, on the jack
+  // the write landed on; a COMP 1-knob switched on asserted the values it set, on the channel
+  // and, where the pair mirror carries them, on its partner.
+  const wroteOn = control.writes?.kind === "node" ? (control.writes.node ?? control.node) : control.node;
+  for (const path of control.alsoWrote?.() ?? []) {
+    keys.push(nodeParamContestPath(wroteOn, path));
+    if (pairMirrored && partner && wroteOn === control.node && pairSharesNodeKey(path))
+      keys.push(nodeParamContestPath(partner, path));
+  }
+  keys.push(...(control.alsoKeys?.() ?? []));
+  return { mirrored: pairMirrored || insFxMirrored, keys };
+}
+
 export interface MidiHooks {
   getModel: () => DeviceModel;
   getPlan: () => Plan;
@@ -258,39 +296,8 @@ export class MidiControl {
           this.scheduleFeedback();
           return;
         }
-        // Same funnel as a console edit, and BOTH of its mirrors. A linked pair holds one
-        // insert effect — one effect, one device slot — so a write that skipped that mirror
-        // splits the pair: the plan holds two answers and the next flush emits both, one per
-        // instance.
-        const model = hooks.getModel();
-        const plan = hooks.getPlan();
-        const pairMirrored = mirrorLinkedPair(model, plan, control.node);
-        // The insert-FX half runs for every control, not only the new bypass: the effect's
-        // own parameter mappings write the same shared values and were splitting the pair
-        // the same way.
-        const insFxMirrored = mirrorLinkedInsertFx(model, plan, control.node);
-        // What this apply asserted, the same rule the UI and CONSOLE funnels follow: the
-        // control's own key, plus the partner's copy of it where the mirror carries that key,
-        // plus the insert-FX mirror's three.
-        const partner = partnerChannel(model, control.node);
-        const keys = [
-          ...appliedKeys(plan, control, control.node),
-          ...(pairMirrored && partner && mirrorCarries(model, plan, control)
-            ? appliedKeys(plan, control, partner)
-            : []),
-        ];
-        if (insFxMirrored && partner) for (const k of INSERT_FX_PAIR_KEYS) keys.push(nodeParamContestPath(partner, k));
-        // A HI-Z write that lowered A.Gain to the HI-Z ceiling asserted the gain as well, on the
-        // jack the write landed on; a COMP 1-knob switched on asserted the values it set, on the
-        // channel and, where the pair mirror carries them, on its partner.
-        const wroteOn = control.writes?.kind === "node" ? (control.writes.node ?? control.node) : control.node;
-        for (const path of control.alsoWrote?.() ?? []) {
-          keys.push(nodeParamContestPath(wroteOn, path));
-          if (pairMirrored && partner && wroteOn === control.node && pairSharesNodeKey(path))
-            keys.push(nodeParamContestPath(partner, path));
-        }
-        keys.push(...(control.alsoKeys?.() ?? []));
-        hooks.onApplied(control, pairMirrored || insFxMirrored, keys);
+        const { mirrored, keys } = applyControlWrite(hooks.getModel(), hooks.getPlan(), control);
+        hooks.onApplied(control, mirrored, keys);
         this.scheduleFeedback();
       },
       // Reached only from `runFeedback`'s synchronous pass, and only on a pass that
@@ -1014,53 +1021,7 @@ export class MidiControl {
    *  `spoken` asks for the form a control is announced by: a symbol caption (Ф) is
    *  replaced by the word it stands for. */
   private labelOf(id: string, spoken = false): string {
-    const parsed = parseControlId(id);
-    if (!parsed) return id;
-    const m = t().midi;
-    const nodes = this.hooks.getModel().nodes;
-    const byId = (nid: string): DeviceNode | undefined => nodes.find((n) => n.id === nid);
-    const self = byId(parsed.node);
-    // A hung node (a ducker under its stereo channel) is labeled just "Ducker",
-    // which does not say which channel it belongs to: show the parent's name
-    // (attachTo) instead, so the assignment reads e.g. "CH 5/6 · DUCKER".
-    const owner = self?.attachTo ? byId(self.attachTo) : self;
-    const node = owner?.label ?? parsed.node;
-    // The insert effect names itself from its own scope: the family and the slot are in
-    // there because the node can change what it holds, and the catalogue is what turns
-    // that pair back into words. Printed raw it read "CH 1 · insfx.compander.6 · insfx".
-    if (parsed.param === "insfx") {
-      const insfx = insertFxControlLabel(parsed.scope, t());
-      if (insfx) return `${node} · ${insfx}`;
-    }
-    // The FX channel's effect names itself the same way and for the same reason — its scope
-    // carries the plan key because the channel can change what it holds.
-    if (parsed.param === "fx") {
-      const fx = fxControlLabel(parsed.scope, t());
-      if (fx) return `${node} · ${fx}`;
-    }
-    const target = parsed.scope ? byId(parsed.scope) : undefined;
-    const processor = parsed.scope !== undefined && target === undefined;
-    // A GEQ band's scope carries the band as an index, printed as the band the unit labels it.
-    const geq = parseGeqScope(parsed.scope);
-    const geqText = geq
-      ? `${m.scope[GEQ_SIDE_SCOPES[geq.side]]}${geq.band === null ? "" : ` ${GEQ_BAND_LABELS[geq.band]}`}`
-      : undefined;
-    const scope = !parsed.scope
-      ? ""
-      : target
-        ? ` → ${target.label}`
-        : ` · ${geqText ?? m.scope[parsed.scope] ?? parsed.scope}`;
-    // Inside a processor scope a param is read on a tuning screen, which prints
-    // sentence-case labels; the console's own captions stay as they are.
-    const param =
-      (spoken ? m.paramSpoken[parsed.param] : undefined) ??
-      (processor ? m.scopedParam[parsed.param] : undefined) ??
-      // The insert effect is the one param with no caption of its own: it names itself
-      // above, and reaches here only when its scope points at a family or slot this build
-      // no longer carries, where its own token is all there is to print.
-      m.param[parsed.param as keyof typeof m.param] ??
-      parsed.param;
-    return `${node}${scope} · ${param}`;
+    return controlLabel(this.hooks.getModel(), id, spoken);
   }
 
   // ---- the MIDI window ----
@@ -1279,4 +1240,56 @@ function traceEnabled(): boolean {
   } catch {
     return false;
   }
+}
+
+/** Human-readable control label: node label (model-fixed) + scope + the surface's own wording
+ *  for the control ("CH 1 → MIX 1 · Level", "CH 1 · GATE · Threshold"). See MidiControl.labelOf. */
+export function controlLabel(model: DeviceModel, id: string, spoken = false): string {
+  const parsed = parseControlId(id);
+  if (!parsed) return id;
+  const m = t().midi;
+  const nodes = model.nodes;
+  const byId = (nid: string): DeviceNode | undefined => nodes.find((n) => n.id === nid);
+  const self = byId(parsed.node);
+  // A hung node (a ducker under its stereo channel) is labeled just "Ducker",
+  // which does not say which channel it belongs to: show the parent's name
+  // (attachTo) instead, so the assignment reads e.g. "CH 5/6 · DUCKER".
+  const owner = self?.attachTo ? byId(self.attachTo) : self;
+  const node = owner?.label ?? parsed.node;
+  // The insert effect names itself from its own scope: the family and the slot are in
+  // there because the node can change what it holds, and the catalogue is what turns
+  // that pair back into words. Printed raw it read "CH 1 · insfx.compander.6 · insfx".
+  if (parsed.param === "insfx") {
+    const insfx = insertFxControlLabel(parsed.scope, t());
+    if (insfx) return `${node} · ${insfx}`;
+  }
+  // The FX channel's effect names itself the same way and for the same reason — its scope
+  // carries the plan key because the channel can change what it holds.
+  if (parsed.param === "fx") {
+    const fx = fxControlLabel(parsed.scope, t());
+    if (fx) return `${node} · ${fx}`;
+  }
+  const target = parsed.scope ? byId(parsed.scope) : undefined;
+  const processor = parsed.scope !== undefined && target === undefined;
+  // A GEQ band's scope carries the band as an index, printed as the band the unit labels it.
+  const geq = parseGeqScope(parsed.scope);
+  const geqText = geq
+    ? `${m.scope[GEQ_SIDE_SCOPES[geq.side]]}${geq.band === null ? "" : ` ${GEQ_BAND_LABELS[geq.band]}`}`
+    : undefined;
+  const scope = !parsed.scope
+    ? ""
+    : target
+      ? ` → ${target.label}`
+      : ` · ${geqText ?? m.scope[parsed.scope] ?? parsed.scope}`;
+  // Inside a processor scope a param is read on a tuning screen, which prints
+  // sentence-case labels; the console's own captions stay as they are.
+  const param =
+    (spoken ? m.paramSpoken[parsed.param] : undefined) ??
+    (processor ? m.scopedParam[parsed.param] : undefined) ??
+    // The insert effect is the one param with no caption of its own: it names itself
+    // above, and reaches here only when its scope points at a family or slot this build
+    // no longer carries, where its own token is all there is to print.
+    m.param[parsed.param as keyof typeof m.param] ??
+    parsed.param;
+  return `${node}${scope} · ${param}`;
 }

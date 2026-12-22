@@ -59,6 +59,7 @@ import {
   dynToPos,
   eqBandFields,
   eqBandHasType,
+  formatDyn,
   hasEq,
   isSsmcsScKey,
   ssmcsEqBandFields,
@@ -358,6 +359,10 @@ export interface BoundControl extends ControlDesc {
   /** The contest keys the last `set` wrote outside node params: a Pan Link switch names the send
    *  pans it set to their sources. Empty when it wrote none. */
   alsoKeys?(): readonly string[];
+  /** The value as the unit prints it ("-12.0 dB", "4.0:1", "2.50 kHz"), where the control's own
+   *  field table says how. Absent where the caller formats it (fader level, pan) or there is no
+   *  unit to print. */
+  display?(): string;
 }
 
 export function controlId(node: string, param: ControlParam, scope?: string): string {
@@ -474,6 +479,12 @@ export interface CueAccess {
 }
 
 export function listControls(model: DeviceModel, plan: Plan, cue?: CueAccess): ControlDesc[] {
+  return controlNodes(model).flatMap((id) => nodeControls(model, plan, id, cue));
+}
+
+/** Every control bound at once, for a surface that mirrors them all (the phone remote reads
+ *  the whole set to tell what changed). */
+export function bindAllControls(model: DeviceModel, plan: Plan, cue?: CueAccess): BoundControl[] {
   return controlNodes(model).flatMap((id) => nodeControls(model, plan, id, cue));
 }
 
@@ -688,6 +699,7 @@ function nodeControls(model: DeviceModel, plan: Plan, id: string, cue?: CueAcces
       governedBy,
       get: () => codec.get(typeof cur()[f.key] === "number" ? (cur()[f.key] as number) : f.def),
       held: () => (typeof cur()[f.key] === "number" ? (cur()[f.key] as number) : f.def),
+      display: () => formatDyn(typeof cur()[f.key] === "number" ? (cur()[f.key] as number) : f.def, f.unit),
       set: (v) => {
         if (locked?.()) return false;
         const p = np();
@@ -987,6 +999,7 @@ function nodeControls(model: DeviceModel, plan: Plan, id: string, cue?: CueAcces
           governedBy: eqKnob,
           get: () => codec.get((band()[f.key as "freq" | "q" | "gain"] as number | undefined) ?? f.def),
           held: () => (band()[f.key as "freq" | "q" | "gain"] as number | undefined) ?? f.def,
+          display: () => formatDyn((band()[f.key as "freq" | "q" | "gain"] as number | undefined) ?? f.def, f.unit),
           set: (v) => {
             if (bandLocked() || unused()) return false;
             writeBand({ [f.key]: codec.set(v) } as EqBand);

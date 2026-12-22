@@ -1,0 +1,2179 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover"
+    />
+    <meta name="theme-color" content="#15171a" />
+    <title>URX Remote</title>
+    <style>
+      :root {
+        --bg: #15171a;
+        --panel: #1f2226;
+        --line: #2c3036;
+        --text: #e7e9ec;
+        --dim: #8a919b;
+        --on: #3ec46d;
+        --pre: #f2a93b;
+        --cue: #4aa3ff;
+        --accent: #ff5a4e;
+        --glide: 0.6s cubic-bezier(0.2, 0.75, 0.25, 1);
+        --move: var(--glide);
+      }
+      /* fader travel: steady speed for the first 90%, then a smooth slow-down into place */
+      @supports (transition-timing-function: linear(0, 1)) {
+        :root {
+          --move: 0.6s
+            linear(0, 0.9 69.2%, 0.9414 73.1%, 0.9684 76.9%, 0.9847 80.8%, 0.9938 84.6%, 0.998 88.5%, 0.9996 92.3%, 1);
+        }
+      }
+      * {
+        box-sizing: border-box;
+        -webkit-tap-highlight-color: transparent;
+      }
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        background: var(--bg);
+        color: var(--text);
+        font:
+          14px/1.3 -apple-system,
+          BlinkMacSystemFont,
+          "Segoe UI",
+          Roboto,
+          sans-serif;
+        overscroll-behavior: none;
+      }
+      body {
+        display: flex;
+        flex-direction: column;
+        padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left);
+      }
+      #head {
+        position: relative;
+      }
+      body.instant * {
+        transition: none !important;
+      }
+      button {
+        font: inherit;
+        color: inherit;
+        background: none;
+        border: 0;
+        padding: 0;
+        cursor: pointer;
+      }
+      #top {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 10px 12px 6px;
+      }
+      #title {
+        font-weight: 700;
+        letter-spacing: 0.5px;
+      }
+      .dot {
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        background: #666;
+      }
+      .dot.ok {
+        background: var(--on);
+      }
+      .dot.bad {
+        background: var(--accent);
+      }
+      #live {
+        position: absolute;
+        right: 12px;
+        top: 9px;
+        font-size: 11px;
+        padding: 3px 8px;
+        border-radius: 10px;
+        border: 1px solid var(--line);
+        color: var(--dim);
+      }
+      #live.on {
+        color: #fff;
+        background: var(--accent);
+        border-color: var(--accent);
+      }
+      #tabs {
+        position: relative;
+        display: flex;
+        gap: 6px;
+        padding: 4px 10px 8px;
+        overflow-x: auto;
+        scrollbar-width: none;
+      }
+      #tabs::-webkit-scrollbar {
+        display: none;
+      }
+      #pill {
+        position: absolute;
+        top: 4px;
+        height: 32px;
+        border-radius: 16px;
+        background: var(--text);
+        transition:
+          transform 0.35s cubic-bezier(0.3, 0.8, 0.3, 1),
+          width 0.35s cubic-bezier(0.3, 0.8, 0.3, 1);
+      }
+      .tab {
+        position: relative;
+        flex: 0 0 auto;
+        height: 32px;
+        padding: 0 13px;
+        border-radius: 16px;
+        background: transparent;
+        box-shadow: inset 0 0 0 1px var(--line);
+        color: var(--dim);
+        font-weight: 600;
+        font-size: 13px;
+        transition: color 0.3s;
+      }
+      .tab.sel {
+        color: var(--bg);
+        transition: color 0.3s 0.12s;
+      }
+      #hint {
+        padding: 0 12px 6px;
+        font-size: 12px;
+        color: var(--dim);
+      }
+      #hint:empty {
+        display: none;
+      }
+      .page {
+        flex: 1;
+        display: none;
+        min-height: 0;
+        border-top: 1px solid var(--line);
+      }
+      .page.show {
+        display: flex;
+      }
+      #strips {
+        flex: 1;
+        display: flex;
+        overflow-x: auto;
+      }
+      #master {
+        flex: 0 0 auto;
+        display: flex;
+        border-left: 2px solid var(--line);
+        background: #1a1c20;
+      }
+      .strip {
+        flex: 1 0 74px;
+        width: 74px;
+        max-width: 120px;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 6px;
+        padding: 8px 4px 10px;
+        border-right: 1px solid var(--line);
+        overflow: hidden;
+        transition:
+          flex-basis var(--glide),
+          flex-grow var(--glide),
+          max-width var(--glide),
+          width var(--glide),
+          padding var(--glide),
+          opacity 0.35s;
+      }
+      .strip.master {
+        flex: 0 0 74px;
+      }
+      .strip.gone {
+        flex-basis: 0;
+        flex-grow: 0;
+        max-width: 0;
+        width: 0;
+        padding-left: 0;
+        padding-right: 0;
+        opacity: 0;
+        border-right-width: 0;
+      }
+      .name {
+        width: 100%;
+        text-align: center;
+        font-size: 12px;
+        font-weight: 700;
+        padding: 5px 0;
+        border-radius: 6px;
+        background: var(--panel);
+        white-space: nowrap;
+      }
+      .btn {
+        width: calc(100% - 10px);
+        max-width: 80px;
+        flex: 0 0 auto;
+        padding: 6px 0;
+        border-radius: 6px;
+        font-size: 11px;
+        font-weight: 700;
+        background: var(--panel);
+        color: var(--dim);
+        border: 1px solid var(--line);
+        transition:
+          background 0.25s,
+          color 0.25s,
+          border-color 0.25s,
+          opacity 0.3s;
+      }
+      .btn.on {
+        background: var(--on);
+        color: #08210f;
+        border-color: var(--on);
+      }
+      .btn.pre.on {
+        background: var(--pre);
+        color: #2a1800;
+        border-color: var(--pre);
+      }
+      .btn.cue.on {
+        background: var(--cue);
+        color: #041a30;
+        border-color: var(--cue);
+      }
+      .btn.off {
+        opacity: 0;
+        pointer-events: none;
+      }
+      .pan {
+        width: calc(100% - 8px);
+        max-width: 84px;
+        height: 18px;
+        flex: 0 0 auto;
+        position: relative;
+        border-radius: 9px;
+        background: var(--panel);
+        touch-action: none;
+        transition: opacity 0.3s;
+      }
+      .pan.off {
+        opacity: 0;
+        pointer-events: none;
+      }
+      .pan i {
+        position: absolute;
+        left: 2px;
+        top: 3px;
+        width: 4px;
+        height: 12px;
+        border-radius: 2px;
+        background: var(--text);
+        transition: transform var(--move);
+      }
+      .pan::after {
+        content: "";
+        position: absolute;
+        left: 50%;
+        top: 2px;
+        width: 1px;
+        height: 14px;
+        background: var(--line);
+      }
+      .fader {
+        flex: 1;
+        width: 48px;
+        position: relative;
+        touch-action: none;
+        min-height: 120px;
+      }
+      .fader .track {
+        position: absolute;
+        left: 50%;
+        top: 10px;
+        bottom: 10px;
+        width: 6px;
+        margin-left: -3px;
+        border-radius: 3px;
+        background: #0c0d0f;
+      }
+      .fader .fill {
+        position: absolute;
+        left: 50%;
+        bottom: 10px;
+        width: 6px;
+        margin-left: -3px;
+        border-radius: 3px;
+        background: #6b7581;
+        height: calc(100% - 20px);
+        transform-origin: bottom;
+        transition: transform var(--move);
+      }
+      .fader .cap {
+        position: absolute;
+        left: 4px;
+        right: 4px;
+        top: -5px;
+        height: 30px;
+        border-radius: 5px;
+        background: linear-gradient(#d9dce0, #9aa0a8);
+        box-shadow: 0 2px 4px #0008;
+        transition: transform var(--move);
+        will-change: transform;
+      }
+      .fader .cap::after {
+        content: "";
+        position: absolute;
+        left: 4px;
+        right: 4px;
+        top: 14px;
+        height: 2px;
+        background: #333;
+      }
+      .fader.dragging .cap,
+      .fader.dragging .fill,
+      .pan.dragging i {
+        transition: none;
+      }
+      .fader.dragging .cap {
+        background: linear-gradient(#fff, #c4c9cf);
+      }
+      .db {
+        font-size: 11px;
+        color: var(--dim);
+        font-variant-numeric: tabular-nums;
+        height: 14px;
+        white-space: nowrap;
+      }
+      .strip.master .name {
+        background: #3a2522;
+        color: #ffb3ab;
+      }
+      /* diagram */
+      #diagram {
+        position: relative;
+        overflow: hidden;
+        touch-action: none;
+        background: radial-gradient(circle, #23262b 1px, transparent 1px) 0 0/22px 22px;
+      }
+      #diagram svg {
+        width: 100%;
+        height: 100%;
+        display: block;
+      }
+      .gnode {
+        cursor: pointer;
+      }
+      .gnode rect {
+        rx: 8;
+        stroke-width: 1.5;
+        transition:
+          stroke-width 0.2s,
+          fill 0.2s;
+      }
+      .gnode text {
+        font-size: 11.5px;
+        font-weight: 700;
+        fill: var(--text);
+        pointer-events: none;
+      }
+      .gnode .sub {
+        font-size: 10px;
+        font-weight: 500;
+        fill: var(--dim);
+      }
+      .gnode.sel rect.box {
+        stroke-width: 3;
+        fill: #2b3038;
+      }
+      .gnode .check {
+        opacity: 0;
+        transition: opacity 0.2s;
+      }
+      .gnode.sel .check {
+        opacity: 1;
+      }
+      .wire {
+        fill: none;
+        stroke-width: 1.6;
+        transition: stroke-width 0.2s;
+      }
+      .wire.hl {
+        stroke-width: 2.6;
+      }
+      .wire.pre {
+        stroke-dasharray: 5 4;
+      }
+      .wire.off {
+        stroke-width: 1;
+      }
+      #legend {
+        position: absolute;
+        left: 10px;
+        bottom: 10px;
+        display: flex;
+        gap: 10px;
+        font-size: 11px;
+        color: var(--dim);
+        pointer-events: none;
+      }
+      #legend i.dash {
+        width: 16px;
+        height: 0;
+        border-radius: 0;
+        border-top: 2px dashed var(--dim);
+        vertical-align: 3px;
+      }
+      #legend i {
+        display: inline-block;
+        width: 10px;
+        height: 10px;
+        border-radius: 3px;
+        margin-right: 4px;
+        vertical-align: -1px;
+      }
+      #gbar {
+        position: absolute;
+        left: 0;
+        right: 0;
+        top: 0;
+        padding: 8px 10px;
+        display: flex;
+        flex-direction: column;
+        gap: 7px;
+        background: linear-gradient(var(--bg) 70%, #15171a00);
+        pointer-events: none;
+      }
+      #gbar > * {
+        pointer-events: auto;
+      }
+      #gchips {
+        display: flex;
+        gap: 6px;
+        overflow-x: auto;
+        scrollbar-width: none;
+        align-items: center;
+        min-height: 26px;
+      }
+      #gchips .chip {
+        flex: 0 0 auto;
+        padding: 4px 8px 4px 10px;
+        border-radius: 13px;
+        font-size: 12px;
+        font-weight: 700;
+        color: #111;
+      }
+      #gchips .chip b {
+        margin-left: 6px;
+        font-weight: 400;
+        opacity: 0.6;
+      }
+      #gchips .hint {
+        font-size: 12px;
+        color: var(--dim);
+      }
+      #gopts {
+        display: flex;
+        gap: 8px;
+        align-items: center;
+        transition: opacity 0.25s;
+      }
+      #gopts.off {
+        opacity: 0;
+        pointer-events: none;
+      }
+      .seg {
+        display: flex;
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        overflow: hidden;
+      }
+      .seg button {
+        padding: 5px 10px;
+        font-size: 12px;
+        color: var(--dim);
+        transition:
+          background 0.2s,
+          color 0.2s;
+      }
+      .seg button.on {
+        background: var(--text);
+        color: var(--bg);
+      }
+      #gclear {
+        margin-left: auto;
+        font-size: 12px;
+        color: var(--accent);
+        padding: 5px 4px;
+      }
+      #fit {
+        position: absolute;
+        right: 10px;
+        bottom: 10px;
+        padding: 7px 12px;
+        border-radius: 8px;
+        background: var(--panel);
+        font-size: 12px;
+        color: var(--dim);
+      }
+      /* more list */
+      #more {
+        flex-direction: column;
+        overflow: auto;
+        padding: 8px 12px;
+      }
+      /* detail sheet */
+      #sheet {
+        position: fixed;
+        inset: 0;
+        background: #0000;
+        pointer-events: none;
+        transition: background 0.3s;
+      }
+      #sheet.open {
+        background: #000a;
+        pointer-events: auto;
+      }
+      #sheet .body {
+        position: absolute;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        margin: 0 auto;
+        width: min(100%, 600px);
+        max-height: 82%;
+        overflow: auto;
+        background: var(--bg);
+        border-radius: 14px 14px 0 0;
+        padding: 6px 14px 24px;
+        transform: translateY(100%);
+        transition: transform 0.38s cubic-bezier(0.2, 0.8, 0.25, 1);
+      }
+      #sheet.open .body {
+        transform: none;
+      }
+      #sheet h2 {
+        margin: 8px 0 4px;
+        font-size: 17px;
+        display: flex;
+        align-items: center;
+      }
+      #sheet h2 button {
+        margin-left: auto;
+        font-size: 22px;
+        color: var(--dim);
+      }
+      #sheet h3 {
+        margin: 16px 0 6px;
+        font-size: 12px;
+        color: var(--dim);
+        text-transform: uppercase;
+        letter-spacing: 0.6px;
+      }
+      .row {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 7px 0;
+        border-bottom: 1px solid var(--line);
+        width: 100%;
+        text-align: left;
+      }
+      .row .lbl {
+        flex: 0 0 38%;
+        font-size: 13px;
+      }
+      .sheetseg,
+      .bandseg {
+        margin: 4px 0 8px;
+      }
+      .sheetseg button,
+      .bandseg button {
+        flex: 1;
+      }
+      .bandseg:empty {
+        display: none;
+      }
+      .plot {
+        margin: 6px 0 2px;
+        border-radius: 10px;
+        background: var(--panel);
+        overflow: hidden;
+        transition: opacity 0.25s;
+      }
+      .plot.off {
+        opacity: 0.45;
+      }
+      .plot canvas {
+        display: block;
+      }
+      .plotnote {
+        min-height: 16px;
+        font-size: 12px;
+        color: var(--dim);
+      }
+      #scene {
+        position: absolute;
+        right: 92px;
+        top: 12px;
+        font-size: 11px;
+        color: var(--dim);
+        letter-spacing: 0.4px;
+      }
+      .row .val {
+        flex: 0 0 64px;
+        text-align: right;
+        font-size: 12px;
+        color: var(--dim);
+        font-variant-numeric: tabular-nums;
+      }
+      .hs {
+        flex: 1;
+        height: 26px;
+        position: relative;
+        touch-action: none;
+      }
+      .hs .track {
+        position: absolute;
+        left: 0;
+        right: 0;
+        top: 11px;
+        height: 4px;
+        border-radius: 2px;
+        background: #0c0d0f;
+      }
+      .hs .fill {
+        position: absolute;
+        left: 0;
+        top: 11px;
+        height: 4px;
+        width: 100%;
+        border-radius: 2px;
+        background: #7c8794;
+        transform-origin: left;
+        transition: transform var(--move);
+      }
+      .hs .knob {
+        position: absolute;
+        left: -10px;
+        top: 3px;
+        width: 20px;
+        height: 20px;
+        border-radius: 50%;
+        background: #d9dce0;
+        transition: transform var(--move);
+      }
+      .hs.dragging .fill,
+      .hs.dragging .knob {
+        transition: none;
+      }
+      .row .btn {
+        margin-left: auto;
+      }
+      /* pairing */
+      #pair {
+        position: fixed;
+        inset: 0;
+        background: var(--bg);
+        display: none;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 14px;
+        padding: 24px;
+      }
+      #pair.open {
+        display: flex;
+      }
+      #pair input {
+        font-size: 28px;
+        letter-spacing: 10px;
+        text-align: center;
+        width: 220px;
+        padding: 10px;
+        border-radius: 10px;
+        border: 1px solid var(--line);
+        background: var(--panel);
+        color: var(--text);
+      }
+      #pair .go {
+        padding: 12px 40px;
+        border-radius: 10px;
+        background: var(--text);
+        color: var(--bg);
+        font-weight: 700;
+      }
+      #pair p {
+        color: var(--dim);
+        text-align: center;
+        margin: 0;
+        font-size: 13px;
+      }
+      #pair .err {
+        color: var(--accent);
+        min-height: 18px;
+      }
+      #toast {
+        position: fixed;
+        left: 50%;
+        bottom: 24px;
+        transform: translateX(-50%);
+        background: #333a;
+        backdrop-filter: blur(6px);
+        padding: 8px 14px;
+        border-radius: 8px;
+        font-size: 12px;
+        opacity: 0;
+        transition: opacity 0.2s;
+        pointer-events: none;
+      }
+      #toast.show {
+        opacity: 1;
+      }
+      /* Landscape on a phone: height is the scarce side. The header folds into one row, the
+     strips tighten so the faders keep their travel, and the diagram fits its height. */
+      @media (orientation: landscape) and (max-height: 560px) {
+        #head {
+          display: flex;
+          align-items: center;
+        }
+        #top {
+          padding: 6px 4px 6px 12px;
+        }
+        #title {
+          display: none;
+        }
+        #tabs {
+          flex: 1;
+          padding: 6px 90px 6px 6px;
+        }
+        #pill {
+          top: 6px;
+        }
+        .tab {
+          height: 28px;
+          padding: 0 11px;
+        }
+        #pill {
+          height: 28px;
+        }
+        #live {
+          top: 50%;
+          transform: translateY(-50%);
+        }
+        .strip {
+          gap: 4px;
+          padding: 5px 4px 6px;
+        }
+        .name {
+          padding: 3px 0;
+        }
+        .btn {
+          padding: 4px 0;
+        }
+        .fader {
+          min-height: 60px;
+        }
+        #gbar {
+          flex-direction: row;
+          align-items: center;
+          gap: 10px;
+          padding: 6px 10px;
+        }
+        #gchips {
+          flex: 1;
+          min-width: 0;
+        }
+        #legend {
+          display: none;
+        }
+        #sheet .body {
+          max-height: 92%;
+        }
+      }
+      /* Tablets: the same layout, grown to the screen — bigger targets and type, wider strips. */
+      @media (min-width: 700px) and (min-height: 700px) {
+        #top {
+          padding: 14px 16px 8px;
+        }
+        #title {
+          font-size: 17px;
+        }
+        #live {
+          top: 13px;
+          right: 16px;
+          font-size: 12px;
+        }
+        #tabs {
+          padding: 6px 14px 10px;
+          gap: 8px;
+        }
+        .tab,
+        #pill {
+          height: 40px;
+        }
+        .tab {
+          padding: 0 18px;
+          font-size: 15px;
+        }
+        .strip {
+          flex-basis: 88px;
+          max-width: 150px;
+          gap: 9px;
+          padding: 10px 6px 14px;
+        }
+        .strip.master {
+          flex: 0 0 110px;
+        }
+        .name {
+          font-size: 14px;
+          padding: 8px 0;
+        }
+        .btn {
+          max-width: 110px;
+          padding: 10px 0;
+          font-size: 13px;
+          border-radius: 8px;
+        }
+        .pan {
+          height: 24px;
+          border-radius: 12px;
+        }
+        .pan i {
+          top: 4px;
+          height: 16px;
+        }
+        .pan::after {
+          top: 3px;
+          height: 18px;
+        }
+        .fader {
+          width: 64px;
+        }
+        .fader .track {
+          width: 8px;
+          margin-left: -4px;
+        }
+        .fader .cap {
+          top: -9px;
+          height: 38px;
+        }
+        .fader .cap::after {
+          top: 18px;
+        }
+        .db {
+          font-size: 13px;
+          height: 16px;
+        }
+        .row {
+          padding: 11px 0;
+        }
+        .row .lbl {
+          font-size: 15px;
+        }
+        .row .val {
+          font-size: 14px;
+        }
+        #sheet h2 {
+          font-size: 20px;
+        }
+        #gbar {
+          padding: 12px 16px;
+        }
+        .seg button {
+          padding: 7px 14px;
+          font-size: 14px;
+        }
+        #gchips .chip {
+          font-size: 14px;
+          padding: 6px 10px 6px 12px;
+        }
+        #legend {
+          font-size: 13px;
+        }
+        #fit {
+          font-size: 14px;
+          padding: 9px 14px;
+        }
+      }
+    </style>
+  </head>
+  <body class="instant">
+    <div id="head">
+      <div id="top"><span class="dot" id="conn"></span><span id="title">URX Remote</span></div>
+      <div id="tabs"><div id="pill"></div></div>
+      <span id="scene"></span><span id="live">LIVE OFF</span>
+    </div>
+    <div id="hint"></div>
+    <div id="mixer" class="page">
+      <div id="strips"></div>
+      <div id="master"></div>
+    </div>
+    <div id="diagram" class="page">
+      <svg id="gsvg">
+        <g id="gview">
+          <g id="gwires"></g>
+          <g id="gnodes"></g>
+        </g>
+      </svg>
+      <div id="legend">
+        <span><i style="background: #3ec46d"></i>입력</span><span><i style="background: #4aa3ff"></i>채널</span
+        ><span><i style="background: #f2a93b"></i>버스</span><span><i style="background: #c38cff"></i>출력</span
+        ><span><i class="dash"></i>PRE</span>
+      </div>
+      <div id="gbar">
+        <div id="gchips"></div>
+        <div id="gopts" class="off">
+          <div class="seg" id="gmode">
+            <button data-v="dim" class="on">흐리게</button><button data-v="hide">숨기기</button>
+          </div>
+          <div class="seg" id="gdepth">
+            <button data-v="path" class="on">신호 흐름 전체</button><button data-v="near">바로 옆만</button>
+          </div>
+          <button id="gclear">해제</button>
+        </div>
+      </div>
+      <button id="fit">전체 보기</button>
+    </div>
+    <div id="more" class="page"></div>
+    <div id="sheet"><div class="body" id="sheetBody"></div></div>
+    <div id="pair">
+      <div style="font-size: 20px; font-weight: 700">URX Router 연결</div>
+      <p>컴퓨터의 URX Router 화면에 보이는<br />6자리 PIN을 입력하세요.</p>
+      <input id="pin" inputmode="numeric" maxlength="6" autocomplete="off" />
+      <button class="go" id="pairGo">연결</button>
+      <p class="err" id="pairErr"></p>
+    </div>
+    <div id="toast"></div>
+    <script>
+      "use strict";
+      const $ = (id) => document.getElementById(id);
+      const Q = new URLSearchParams(location.search);
+      const DEMO = Q.has("demo");
+      const LAYERS = [
+        { key: "stereo", label: "STEREO", target: null, master: "bus.stereo" },
+        { key: "mix1", label: "MIX 1", target: "bus.mix1", master: "bus.mix1" },
+        { key: "mix2", label: "MIX 2", target: "bus.mix2", master: "bus.mix2" },
+        { key: "fx1", label: "FX 1", target: "bus.fx1", master: "bus.fx1" },
+        { key: "fx2", label: "FX 2", target: "bus.fx2", master: "bus.fx2" },
+        { key: "graph", label: "도식" },
+        { key: "more", label: "그 밖" },
+      ];
+      const S = {
+        nodes: [],
+        controls: new Map(),
+        values: {},
+        texts: {},
+        live: false,
+        layer: "stereo",
+        ws: null,
+        graph: null,
+      };
+
+      // ---- connection --------------------------------------------------------
+      function connect() {
+        if (DEMO) return window.URX_FIXTURE ? fixture() : demo();
+        const ws = new WebSocket(`ws://${location.host}/ws`);
+        S.ws = ws;
+        ws.onopen = () => ws.send(JSON.stringify({ t: "hello", pin: localStorage.getItem("urxPin") || "" }));
+        ws.onmessage = (e) => onMessage(JSON.parse(e.data));
+        ws.onclose = () => {
+          setConn(false);
+          S.ws = null;
+          setTimeout(connect, 1500);
+        };
+      }
+      function send(m) {
+        if (S.ws && S.ws.readyState === 1) S.ws.send(JSON.stringify(m));
+      }
+      setInterval(() => send({ t: "ping" }), 5000);
+      document.addEventListener("visibilitychange", () => {
+        if (!document.hidden && !S.ws && !DEMO) connect();
+      });
+
+      function onMessage(m) {
+        switch (m.t) {
+          case "welcome":
+            $("pair").classList.remove("open");
+            setConn(true);
+            send({ t: "sync" });
+            break;
+          case "denied":
+            $("pairErr").textContent = "PIN이 맞지 않습니다.";
+            showPair();
+            break;
+          case "layout":
+            S.nodes = m.nodes;
+            S.controls = new Map(m.controls.map((c) => [c.id, c]));
+            build();
+            break;
+          case "state":
+            for (const [id, v] of Object.entries(m.v)) if (!held.has(id)) S.values[id] = v;
+            Object.assign(S.texts, m.x || {});
+            if (m.live !== undefined) setLive(m.live);
+            if (m.scene !== undefined) $("scene").textContent = m.scene ? "SCENE " + m.scene : "";
+            for (const id of Object.keys(m.v)) if (!held.has(id)) refresh(id);
+            break;
+          case "graph":
+            S.graph = m;
+            drawGraph();
+            break;
+          case "plot":
+            showPlot(m);
+            break;
+          case "refused":
+            toast(m.msg || "적용되지 않았습니다");
+            break;
+        }
+      }
+      function setConn(ok) {
+        $("conn").className = "dot " + (ok ? "ok" : "bad");
+      }
+      function setLive(on) {
+        S.live = on;
+        $("live").className = on ? "on" : "";
+        $("live").textContent = on ? "LIVE SYNC" : "LIVE OFF";
+        $("hint").textContent = on ? "" : "컴퓨터에서 Live sync가 꺼져 있어 장비에는 아직 반영되지 않습니다.";
+      }
+      function showPair() {
+        $("pair").classList.add("open");
+        $("pin").focus();
+      }
+      $("pairGo").onclick = () => {
+        localStorage.setItem("urxPin", $("pin").value.trim());
+        $("pairErr").textContent = "";
+        if (S.ws) S.ws.close();
+      };
+
+      // ---- values ------------------------------------------------------------
+      // While a finger holds a control, the app's echo of it is not applied: the finger is the truth.
+      const held = new Set();
+      const val = (id) => S.values[id] ?? 0;
+      const has = (id) => S.controls.has(id);
+      function setVal(id, v) {
+        v = Math.min(1, Math.max(0, v));
+        S.values[id] = v;
+        delete S.texts[id];
+        if (DEMO) {
+          S.texts[id] = demoText(id, v);
+          demoGraphFollows(id, v);
+        } else queueSet(id, v);
+        refresh(id);
+      }
+      const pending = new Map();
+      let flushT = 0;
+      function queueSet(id, v) {
+        pending.set(id, v);
+        if (!flushT) flushT = setTimeout(flush, 30);
+      }
+      function flush() {
+        flushT = 0;
+        for (const [id, v] of pending) send({ t: "set", id, v });
+        pending.clear();
+      }
+      function text(id) {
+        const c = S.controls.get(id);
+        if (!c) return "";
+        if (S.texts[id] !== undefined) return S.texts[id];
+        return c.kind === "toggle" ? (val(id) ? "ON" : "OFF") : Math.round(val(id) * 100) + "%";
+      }
+
+      // Widgets subscribe by control id and can be re-pointed at another id: that is what lets a
+      // layer switch keep every fader on screen and glide it to the new value instead of redrawing.
+      const subs = new Map();
+      function refresh(id) {
+        for (const w of subs.get(id) || []) w.update();
+      }
+      function widget(update) {
+        const w = { id: null, update };
+        w.bind = (id) => {
+          if (w.id) subs.get(w.id)?.delete(w);
+          w.id = id;
+          if (id) {
+            if (!subs.has(id)) subs.set(id, new Set());
+            subs.get(id).add(w);
+          }
+          w.update();
+        };
+        return w;
+      }
+
+      // ---- widgets -----------------------------------------------------------
+      function el(tag, cls, txt) {
+        const e = document.createElement(tag);
+        if (cls) e.className = cls;
+        if (txt !== undefined) e.textContent = txt;
+        return e;
+      }
+      function drag(node, getId, onPos) {
+        node.addEventListener("pointerdown", (e) => {
+          const id = getId();
+          if (!id) return;
+          node.setPointerCapture(e.pointerId);
+          node.classList.add("dragging");
+          held.add(id);
+          const r = node.getBoundingClientRect();
+          const start = { x: e.clientX, y: e.clientY, v: val(id) };
+          onPos(id, r, e, start);
+          const move = (ev) => onPos(id, r, ev, start);
+          const up = () => {
+            node.classList.remove("dragging");
+            held.delete(id);
+            node.removeEventListener("pointermove", move);
+            node.removeEventListener("pointerup", up);
+            node.removeEventListener("pointercancel", up);
+          };
+          node.addEventListener("pointermove", move);
+          node.addEventListener("pointerup", up);
+          node.addEventListener("pointercancel", up);
+        });
+      }
+      function fader() {
+        const f = el("div", "fader");
+        const fill = el("div", "fill");
+        const cap = el("div", "cap");
+        f.append(el("div", "track"), fill, cap);
+        const w = widget(() => {
+          const v = w.id ? val(w.id) : 0;
+          const span = f.clientHeight - 20;
+          cap.style.transform = `translateY(${(1 - v) * span}px)`;
+          fill.style.transform = `scaleY(${v})`;
+        });
+        // Relative drag: touching the cap never jumps the level, the finger only moves it.
+        drag(
+          f,
+          () => w.id,
+          (id, r, e, start) => setVal(id, start.v + (start.y - e.clientY) / (r.height - 20)),
+        );
+        f.addEventListener("dblclick", () => w.id && setVal(w.id, 0.75));
+        w.el = f;
+        return w;
+      }
+      function pan() {
+        const p = el("div", "pan");
+        const k = el("i");
+        p.append(k);
+        const w = widget(() => {
+          p.classList.toggle("off", !w.id);
+          if (w.id) k.style.transform = `translateX(${val(w.id) * (p.clientWidth - 8)}px)`;
+        });
+        drag(
+          p,
+          () => w.id,
+          (id, r, e) => setVal(id, (e.clientX - r.left) / r.width),
+        );
+        p.addEventListener("dblclick", () => w.id && setVal(w.id, 0.5));
+        w.el = p;
+        return w;
+      }
+      function toggle(label, cls) {
+        const b = el("button", "btn " + (cls || ""), label);
+        const w = widget(() => {
+          b.classList.toggle("off", !w.id);
+          if (w.id) b.classList.toggle("on", w.invert ? !val(w.id) : !!val(w.id));
+        });
+        b.onclick = () => w.id && setVal(w.id, val(w.id) ? 0 : 1);
+        w.el = b;
+        return w;
+      }
+      // A dB readout that counts through the values in between while its fader glides.
+      function readout() {
+        const d = el("div", "db");
+        let shown = null;
+        let raf = 0;
+        const w = widget(() => {
+          const t = w.id ? text(w.id) : "";
+          const to = parseFloat(t);
+          cancelAnimationFrame(raf);
+          if (shown === null || isNaN(to) || isNaN(shown) || held.has(w.id) || !/dB$/.test(t)) {
+            d.textContent = t;
+            shown = to;
+            return;
+          }
+          const from = shown,
+            t0 = performance.now(),
+            dur = 600;
+          const step = (now) => {
+            const k = Math.min(1, (now - t0) / dur);
+            const e = 1 - Math.pow(1 - k, 3);
+            shown = from + (to - from) * e;
+            d.textContent = k < 1 ? `${shown >= 0 ? "+" : ""}${shown.toFixed(1)} dB` : t;
+            if (k < 1) raf = requestAnimationFrame(step);
+          };
+          raf = requestAnimationFrame(step);
+        });
+        w.el = d;
+        return w;
+      }
+      function hslider() {
+        const s = el("div", "hs");
+        const fill = el("div", "fill");
+        const knob = el("div", "knob");
+        s.append(el("div", "track"), fill, knob);
+        const w = widget(() => {
+          const v = val(w.id);
+          fill.style.transform = `scaleX(${v})`;
+          knob.style.transform = `translateX(${v * s.clientWidth}px)`;
+        });
+        drag(
+          s,
+          () => w.id,
+          (id, r, e) => setVal(id, (e.clientX - r.left) / r.width),
+        );
+        w.el = s;
+        return w;
+      }
+
+      // ---- mixer: strips are built once per layout and re-bound on every layer switch ----
+      const nodeLabel = (id) => (S.nodes.find((n) => n.id === id) || {}).label || id;
+      let strips = [];
+      let masterStrip = null;
+      function makeStrip(node, isMaster) {
+        const s = { node, el: el("div", "strip" + (isMaster ? " master" : "")) };
+        s.name = el("button", "name", nodeLabel(node));
+        s.name.onclick = () => openNode(s.node);
+        s.on = toggle("ON");
+        s.pre = toggle("PRE", "pre");
+        s.pan = pan();
+        s.fader = fader();
+        s.db = readout();
+        s.cue = toggle("CUE", "cue");
+        s.el.append(s.name, s.on.el, s.pre.el, s.pan.el, s.fader.el, s.db.el, s.cue.el);
+        return s;
+      }
+      function opt(id) {
+        return has(id) ? id : null;
+      }
+      function bindStrip(s, ids) {
+        s.el.classList.toggle("gone", !ids);
+        if (!ids) return;
+        s.on.invert = ids.onInverted;
+        s.on.bind(opt(ids.on));
+        s.pre.bind(opt(ids.tap));
+        s.pan.bind(opt(ids.pan));
+        s.fader.bind(ids.level);
+        s.db.bind(ids.level);
+        s.cue.bind(opt(ids.cue));
+      }
+      function build() {
+        subs.clear();
+        const box = $("strips");
+        box.textContent = "";
+        $("master").textContent = "";
+        const inputs = S.nodes
+          .filter((n) => n.kind === "channel" || n.id === "bus.fx1" || n.id === "bus.fx2")
+          .map((n) => n.id);
+        strips = inputs.map((n) => makeStrip(n, false));
+        strips.forEach((s) => box.append(s.el));
+        masterStrip = makeStrip("bus.stereo", true);
+        $("master").append(masterStrip.el);
+        buildTabs();
+        buildMore();
+        showLayer(S.layer);
+      }
+      function stripIds(n, L) {
+        const sc = L.target ? "@" + L.target : "";
+        const level = `${n}/level${sc}`;
+        if (!has(level)) return null;
+        return {
+          level,
+          on: `${n}/mute${sc}`,
+          onInverted: true,
+          pan: `${n}/pan${sc}`,
+          tap: L.target ? `${n}/tap${sc}` : null,
+          cue: `${n}/cue`,
+        };
+      }
+      function showLayer(key) {
+        S.layer = key;
+        const L = LAYERS.find((x) => x.key === key);
+        document.querySelectorAll(".tab").forEach((t) => t.classList.toggle("sel", t.dataset.key === key));
+        movePill();
+        for (const p of ["mixer", "diagram", "more"])
+          $(p).classList.toggle("show", p === (L.master ? "mixer" : key === "graph" ? "diagram" : "more"));
+        if (!L.master) {
+          if (key === "graph") {
+            drawGraph();
+            fitGraph();
+          }
+          return;
+        }
+        for (const s of strips) bindStrip(s, stripIds(s.node, L));
+        const m = L.master;
+        const muted = has(`${m}/mute`);
+        masterStrip.node = m;
+        masterStrip.name.textContent = L.key.startsWith("fx") ? `${nodeLabel(m)} RTN` : nodeLabel(m);
+        bindStrip(
+          masterStrip,
+          has(`${m}/level`)
+            ? {
+                level: `${m}/level`,
+                on: muted ? `${m}/mute` : `${m}/chOn`,
+                onInverted: muted,
+                pan: `${m}/pan`,
+                cue: `${m}/cue`,
+              }
+            : null,
+        );
+      }
+      function buildTabs() {
+        const tabs = $("tabs");
+        tabs.querySelectorAll(".tab").forEach((t) => t.remove());
+        for (const L of LAYERS) {
+          const t = el("button", "tab", L.label);
+          t.dataset.key = L.key;
+          t.onclick = () => showLayer(L.key);
+          tabs.append(t);
+        }
+      }
+      function movePill() {
+        const sel = document.querySelector(".tab.sel");
+        if (!sel) return;
+        const pill = $("pill");
+        pill.style.width = sel.offsetWidth + "px";
+        pill.style.transform = `translateX(${sel.offsetLeft}px)`;
+        sel.scrollIntoView({ inline: "nearest", behavior: "smooth", block: "nearest" });
+      }
+      function buildMore() {
+        const list = $("more");
+        list.textContent = "";
+        for (const n of S.nodes) {
+          const count = [...S.controls.values()].filter((c) => c.node === n.id).length;
+          if (!count) continue;
+          const r = el("button", "row");
+          r.append(el("span", "lbl", n.label), el("span", "val", count + "개"));
+          r.onclick = () => openNode(n.id);
+          list.append(r);
+        }
+      }
+
+      // ---- diagram ------------------------------------------------------------
+      // Four columns packed to the screen width, each in the plan's own top-to-bottom order: the
+      // app's canvas is far wider than a phone, and scaled down whole its labels cannot be read.
+      // Nodes and wires are kept and moved rather than redrawn, so focusing on a selection glides.
+      const NS = "http://www.w3.org/2000/svg";
+      const COLORS = { input: "#3ec46d", channel: "#4aa3ff", bus: "#f2a93b", output: "#c38cff", ducker: "#8a919b" };
+      let NH = 40;
+      const GAP = 24,
+        COLS = ["input", "channel", "bus", "output"];
+      const view = { s: 1, x: 0, y: 0 };
+      const G = {
+        sel: new Set(),
+        mode: "dim",
+        depth: "path",
+        nodes: new Map(),
+        wires: new Map(),
+        raf: 0,
+        drawn: false,
+      };
+      let NW = 80;
+      function svg(tag, attrs) {
+        const e = document.createElementNS(NS, tag);
+        for (const k in attrs) e.setAttribute(k, attrs[k]);
+        return e;
+      }
+      const colOf = (n) => (COLS.includes(n.column) ? n.column : "output");
+      const landscape = () => innerWidth > innerHeight && innerHeight <= 560;
+      function layoutGraph(list) {
+        const w = $("diagram").clientWidth || 390;
+        // Wide screens stop the nodes growing: past ~170px a box only spreads its label out.
+        NW = Math.min(170, Math.max(70, (w - 16 - GAP * (COLS.length - 1)) / COLS.length));
+        const cols = COLS.map((c) => list.filter((n) => colOf(n) === c).sort((a, b) => a.y - b.y));
+        const box = $("diagram");
+        const room = box.clientHeight - $("gbar").offsetHeight - 18;
+        const width = 16 + COLS.length * NW + GAP * (COLS.length - 1);
+        // A big screen first scales the drawing up to its width, then spends the height left over on
+        // row spacing (up to double) — so a tablet's diagram fills the screen instead of a corner of it.
+        const grow = Math.min(1.8, Math.max(1, (box.clientWidth - 16) / width));
+        const rows = Math.max(1, ...cols.map((c) => c.length));
+        const base = rows * (NH + (landscape() ? 6 : 12));
+        const tall = Math.max(base, Math.min(base * 2, room / grow));
+        G.w = width;
+        G.h = tall;
+        G.grow = grow;
+        const pos = new Map();
+        cols.forEach((col, ci) => {
+          const step = tall / Math.max(1, col.length);
+          col.forEach((n, i) => pos.set(n.id, { x: 8 + ci * (NW + GAP), y: i * step + (step - NH) / 2 }));
+        });
+        return pos;
+      }
+      // What a selection keeps: the selected nodes, and either their direct neighbours or the whole
+      // signal path through them — everything upstream along the wires in, everything downstream out.
+      function related(g) {
+        if (!G.sel.size) return null;
+        const keep = new Set(G.sel);
+        if (G.depth === "near") {
+          for (const w of g.wires) {
+            if (G.sel.has(w.from)) keep.add(w.to);
+            if (G.sel.has(w.to)) keep.add(w.from);
+          }
+        } else {
+          const walk = (dir) => {
+            const todo = [...G.sel];
+            const seen = new Set(todo);
+            while (todo.length) {
+              const id = todo.pop();
+              for (const w of g.wires) {
+                const [a, b] = dir ? [w.from, w.to] : [w.to, w.from];
+                if (a === id && !seen.has(b)) {
+                  seen.add(b);
+                  keep.add(b);
+                  todo.push(b);
+                }
+              }
+            }
+          };
+          walk(true);
+          walk(false);
+        }
+        const wires = new Set(
+          g.wires
+            .filter(
+              (w) => keep.has(w.from) && keep.has(w.to) && (G.depth === "path" || G.sel.has(w.from) || G.sel.has(w.to)),
+            )
+            .map((w) => w.from + ">" + w.to),
+        );
+        return { keep, wires };
+      }
+      function drawGraph() {
+        const g = S.graph;
+        if (!g) return;
+        const rel = related(g);
+        const hiding = rel && G.mode === "hide";
+        const shown = hiding ? g.nodes.filter((n) => rel.keep.has(n.id)) : g.nodes;
+        const pos = layoutGraph(shown);
+        const first = !G.drawn;
+        G.drawn = true;
+        // nodes
+        const live = new Set(g.nodes.map((n) => n.id));
+        for (const [id, v] of G.nodes)
+          if (!live.has(id)) {
+            v.el.remove();
+            G.nodes.delete(id);
+          }
+        for (const n of g.nodes) {
+          let v = G.nodes.get(n.id);
+          if (!v) {
+            const c = COLORS[colOf(n)];
+            const el = svg("g", { class: "gnode" });
+            el.dataset.id = n.id;
+            el.append(
+              svg("rect", { class: "box", width: NW, height: NH, fill: "#1f2226", stroke: c }),
+              svg("rect", { width: 6, height: NH, fill: c, rx: 3 }),
+            );
+            const fit = (e, px) => {
+              if (e.textContent.length * px > NW - 16) {
+                e.setAttribute("textLength", NW - 16);
+                e.setAttribute("lengthAdjust", "spacingAndGlyphs");
+              }
+            };
+            const t = svg("text", { x: 11, y: n.sub ? NH / 2 - 3 : NH / 2 + 4 });
+            t.textContent = n.label;
+            fit(t, 7);
+            el.append(t);
+            if (n.sub) {
+              const st = svg("text", { x: 11, y: NH / 2 + 11, class: "sub" });
+              st.textContent = n.sub;
+              fit(st, 9);
+              el.append(st);
+            }
+            const ck = svg("g", { class: "check" });
+            ck.append(
+              svg("circle", { r: 8, fill: c }),
+              svg("path", { d: "M-4 0 l3 3 l5 -6", stroke: "#111", "stroke-width": 2, fill: "none" }),
+            );
+            el.append(ck);
+            $("gnodes").append(el);
+            const p = pos.get(n.id) || { x: 0, y: 0 };
+            v = { el, ck, x: p.x, y: p.y, a: first ? 1 : 0, tx: p.x, ty: p.y, ta: 1 };
+            G.nodes.set(n.id, v);
+          }
+          v.ck.setAttribute("transform", `translate(${NW - 4},4)`);
+          v.el.querySelectorAll("rect.box").forEach((r) => r.setAttribute("width", NW));
+          const p = pos.get(n.id);
+          if (p) {
+            v.tx = p.x;
+            v.ty = p.y;
+          }
+          v.ta = !rel || rel.keep.has(n.id) ? 1 : hiding ? 0 : 0.12;
+          v.el.classList.toggle("sel", G.sel.has(n.id));
+          v.el.style.pointerEvents = v.ta === 0 ? "none" : "";
+        }
+        // wires
+        const wkeys = new Set(g.wires.map((w) => w.from + ">" + w.to));
+        for (const [k, v] of G.wires)
+          if (!wkeys.has(k)) {
+            v.el.remove();
+            G.wires.delete(k);
+          }
+        for (const w of g.wires) {
+          const k = w.from + ">" + w.to;
+          let v = G.wires.get(k);
+          if (!v) {
+            const from = g.nodes.find((n) => n.id === w.from);
+            const el = svg("path", { stroke: COLORS[from ? colOf(from) : "output"], class: "wire" });
+            $("gwires").append(el);
+            v = { el, from: w.from, to: w.to, a: first ? 1 : 0, isNew: !first };
+            G.wires.set(k, v);
+          }
+          v.el.classList.toggle("off", !w.on);
+          // PRE sends dashed; a POST send, or a wire that is always post, stays solid.
+          v.el.classList.toggle("pre", w.tap === "pre");
+          const inSel = rel && rel.wires.has(k);
+          v.el.classList.toggle("hl", !!inSel);
+          v.ta = (!rel || inSel ? 1 : hiding ? 0 : 0.06) * (w.on ? 1 : 0.35);
+        }
+        renderBar();
+        animate(first ? 0 : 520);
+      }
+      // One tween drives everything: node positions and opacity, and the wires re-routed off the
+      // nodes' current positions every frame, so a wire never detaches from a gliding node.
+      function animate(dur) {
+        cancelAnimationFrame(G.raf);
+        const from = new Map([...G.nodes].map(([id, v]) => [id, { x: v.x, y: v.y, a: v.a }]));
+        const wfrom = new Map([...G.wires].map(([k, v]) => [k, v.a]));
+        const t0 = performance.now();
+        const step = (now) => {
+          const k = dur ? Math.min(1, (now - t0) / dur) : 1;
+          const e = 1 - Math.pow(1 - k, 3);
+          for (const [id, v] of G.nodes) {
+            const f = from.get(id);
+            v.x = f.x + (v.tx - f.x) * e;
+            v.y = f.y + (v.ty - f.y) * e;
+            v.a = f.a + (v.ta - f.a) * e;
+            v.el.setAttribute("transform", `translate(${v.x},${v.y})`);
+            v.el.style.opacity = v.a;
+          }
+          for (const [key, w] of G.wires) {
+            const a = G.nodes.get(w.from),
+              b = G.nodes.get(w.to);
+            if (!a || !b) continue;
+            const x1 = a.x + NW,
+              y1 = a.y + NH / 2,
+              x2 = b.x,
+              y2 = b.y + NH / 2,
+              dx = Math.max(GAP, Math.abs(x2 - x1) / 2);
+            w.el.setAttribute("d", `M${x1},${y1} C${x1 + dx},${y1} ${x2 - dx},${y2} ${x2},${y2}`);
+            // A new wire draws itself in. Animated rather than styled, so the PRE dash comes back after.
+            if (w.isNew) {
+              w.isNew = false;
+              const L = w.el.getTotalLength();
+              w.el.animate(
+                [
+                  { strokeDasharray: `${L} ${L}`, strokeDashoffset: L },
+                  { strokeDasharray: `${L} ${L}`, strokeDashoffset: 0 },
+                ],
+                { duration: 800, easing: "ease-out" },
+              );
+            }
+            w.a = wfrom.get(key) + (w.ta - wfrom.get(key)) * e;
+            w.el.style.opacity = w.a;
+          }
+          if (k < 1) G.raf = requestAnimationFrame(step);
+        };
+        G.raf = requestAnimationFrame(step);
+      }
+      function renderBar() {
+        const chips = $("gchips");
+        chips.textContent = "";
+        if (!G.sel.size) chips.append(el("span", "hint", "노드를 눌러 선택 (여러 개 가능) · 길게 누르면 상세"));
+        for (const id of G.sel) {
+          const n = S.graph.nodes.find((x) => x.id === id);
+          if (!n) continue;
+          const c = el("button", "chip", n.label);
+          c.style.background = COLORS[colOf(n)];
+          c.append(el("b", "", "×"));
+          c.onclick = () => {
+            G.sel.delete(id);
+            drawGraph();
+          };
+          chips.append(c);
+        }
+        $("gopts").classList.toggle("off", !G.sel.size);
+        for (const [box, key] of [
+          ["gmode", "mode"],
+          ["gdepth", "depth"],
+        ])
+          $(box)
+            .querySelectorAll("button")
+            .forEach((b) => b.classList.toggle("on", b.dataset.v === G[key]));
+      }
+      for (const [box, key] of [
+        ["gmode", "mode"],
+        ["gdepth", "depth"],
+      ])
+        $(box).addEventListener("click", (e) => {
+          const v = e.target.dataset && e.target.dataset.v;
+          if (v) {
+            G[key] = v;
+            drawGraph();
+          }
+        });
+      $("gclear").onclick = () => {
+        G.sel.clear();
+        drawGraph();
+      };
+      function applyView() {
+        $("gview").setAttribute("transform", `translate(${view.x},${view.y}) scale(${view.s})`);
+      }
+      // Fit the whole diagram under the bar: full size when it fits, shrunk to the height when it
+      // does not (a phone on its side), and centred across.
+      function fitGraph() {
+        const box = $("diagram");
+        const top = $("gbar").offsetHeight + 6;
+        const room = box.clientHeight - top - 12;
+        view.s = Math.min(G.grow || 1, room / Math.max(1, G.h));
+        view.x = Math.max(0, (box.clientWidth - G.w * view.s) / 2);
+        view.y = top;
+        applyView();
+      }
+      // A rotation changes the node size itself, so the diagram is rebuilt rather than glided.
+      function resetGraph() {
+        for (const v of G.nodes.values()) v.el.remove();
+        for (const v of G.wires.values()) v.el.remove();
+        G.nodes.clear();
+        G.wires.clear();
+        G.drawn = false;
+        NH = landscape() ? 34 : 40;
+      }
+      NH = landscape() ? 34 : 40;
+      $("fit").onclick = () => fitGraph();
+      {
+        // one finger pans, two pinch; a tap toggles a node in the selection, a long press opens it
+        const pts = new Map();
+        let start = null;
+        let longT = 0;
+        const box = $("diagram");
+        const snap = () => {
+          const p = [...pts.values()];
+          const c = { x: (p[0].x + (p[1] || p[0]).x) / 2, y: (p[0].y + (p[1] || p[0]).y) / 2 };
+          const d = p[1] ? Math.hypot(p[0].x - p[1].x, p[0].y - p[1].y) : 1;
+          return { c, d, view: { ...view }, moved: false };
+        };
+        const nodeAt = (t) => {
+          const g = t && t.closest && t.closest(".gnode");
+          return g ? g.dataset.id : null;
+        };
+        box.addEventListener("pointerdown", (e) => {
+          if (e.target.closest("#fit, #gbar")) return;
+          box.setPointerCapture(e.pointerId);
+          pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+          start = snap();
+          start.t = e.target;
+          clearTimeout(longT);
+          const id = nodeAt(e.target);
+          if (id && pts.size === 1)
+            longT = setTimeout(() => {
+              if (start && !start.moved) {
+                start.long = true;
+                if ([...S.controls.values()].some((c) => c.node === id)) openNode(id);
+              }
+            }, 480);
+        });
+        box.addEventListener("pointermove", (e) => {
+          if (!pts.has(e.pointerId) || !start) return;
+          pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+          const now = snap();
+          const k = pts.size > 1 ? now.d / start.d : 1;
+          if (Math.hypot(now.c.x - start.c.x, now.c.y - start.c.y) > 6 || pts.size > 1) {
+            start.moved = true;
+            clearTimeout(longT);
+          }
+          const r = box.getBoundingClientRect();
+          const cx = start.c.x - r.left,
+            cy = start.c.y - r.top;
+          view.s = Math.min(4, Math.max(0.15, start.view.s * k));
+          const f = view.s / start.view.s;
+          view.x = cx - (cx - start.view.x) * f + (now.c.x - start.c.x);
+          view.y = cy - (cy - start.view.y) * f + (now.c.y - start.c.y);
+          applyView();
+        });
+        const end = (e) => {
+          if (!pts.delete(e.pointerId)) return;
+          clearTimeout(longT);
+          if (start && !start.moved && !start.long && !pts.size) {
+            const id = nodeAt(start.t);
+            if (id) {
+              if (G.sel.has(id)) G.sel.delete(id);
+              else G.sel.add(id);
+              drawGraph();
+            }
+          }
+          start = pts.size ? snap() : null;
+        };
+        box.addEventListener("pointerup", end);
+        box.addEventListener("pointercancel", end);
+        box.addEventListener(
+          "wheel",
+          (e) => {
+            e.preventDefault();
+            const r = box.getBoundingClientRect();
+            const cx = e.clientX - r.left,
+              cy = e.clientY - r.top;
+            const f = Math.exp(-e.deltaY / 300);
+            const s = Math.min(4, Math.max(0.15, view.s * f));
+            const k = s / view.s;
+            view.x = cx - (cx - view.x) * k;
+            view.y = cy - (cy - view.y) * k;
+            view.s = s;
+            applyView();
+          },
+          { passive: false },
+        );
+      }
+
+      // ---- node detail: every catalogue control of one node ------------------
+      function groupOf(c) {
+        if (!c.scope) return "기본";
+        if (c.scope.startsWith("bus.")) return "SEND → " + nodeLabel(c.scope);
+        return c.scope.split(".")[0].toUpperCase();
+      }
+      let sheetWidgets = [];
+      const DYN_NAMES = { gate: "GATE", comp: "COMP", eq: "EQ", ducker: "DUCKER" };
+      const nodeDyn = (node) => (S.nodes.find((n) => n.id === node) || {}).dyn || [];
+      function clearSheet() {
+        sheetWidgets.forEach((w) => w.bind(null));
+        sheetWidgets = [];
+        if (dynView) dynView.widgets.forEach((w) => w.bind(null));
+        $("sheetBody").textContent = "";
+        if (dynView) send({ t: "plot", node: null });
+        dynView = null;
+      }
+      // Title, close, and the node's screens: everything (전체) or one processor's tuning screen.
+      function sheetHead(node, view) {
+        const body = $("sheetBody");
+        const h = el("h2", "", nodeLabel(node));
+        const x = el("button", "", "×");
+        x.onclick = closeSheet;
+        h.append(x);
+        body.append(h);
+        const kinds = nodeDyn(node);
+        if (!kinds.length) return;
+        const seg = el("div", "seg sheetseg");
+        for (const k of [null, ...kinds]) {
+          const b = el("button", k === view ? "on" : "", k ? DYN_NAMES[k] || k.toUpperCase() : "전체");
+          b.onclick = () => (k ? openDyn(node, k, 0) : openNode(node));
+          seg.append(b);
+        }
+        body.append(seg);
+      }
+      function controlRow(c, parent, list) {
+        const r = el("div", "row");
+        r.append(el("span", "lbl", shortLabel(c)));
+        parent.append(r);
+        if (c.kind === "toggle") {
+          const t = toggle("ON", c.param === "tap" ? "pre" : c.param === "cue" ? "cue" : "");
+          t.invert = c.param === "mute";
+          r.append(t.el);
+          t.bind(c.id);
+          list.push(t);
+        } else {
+          const s = hslider();
+          const v = readout();
+          v.el.className = "val";
+          r.append(s.el, v.el);
+          s.bind(c.id);
+          v.bind(c.id);
+          list.push(s, v);
+        }
+      }
+      function openNode(node) {
+        clearSheet();
+        const body = $("sheetBody");
+        sheetHead(node, null);
+        const groups = new Map();
+        for (const c of S.controls.values())
+          if (c.node === node) {
+            const g = groupOf(c);
+            if (!groups.has(g)) groups.set(g, []);
+            groups.get(g).push(c);
+          }
+        $("sheet").classList.add("open");
+        for (const [g, cs] of groups) {
+          body.append(el("h3", "", g));
+          for (const c of cs) controlRow(c, body, sheetWidgets);
+        }
+        requestAnimationFrame(() => sheetWidgets.forEach((w) => w.update()));
+      }
+
+      // ---- tuning screens: the app draws the plot with its own code and sends the drawing calls;
+      // the phone replays them, so a curve here is the curve on the computer's screen. ----
+      let dynView = null;
+      function openDyn(node, kind, sel) {
+        clearSheet();
+        const body = $("sheetBody");
+        sheetHead(node, kind);
+        const on = [...S.controls.values()].find((c) => c.node === node && c.param === kind + "On");
+        if (on) controlRow(on, body, sheetWidgets);
+        const wrap = el("div", "plot");
+        const cv = document.createElement("canvas");
+        wrap.append(cv);
+        const note = el("div", "plotnote");
+        const bands = el("div", "seg bandseg");
+        const fields = el("div", "");
+        body.append(wrap, note, bands, fields);
+        dynView = { node, kind, sel, wrap, cv, note, bands, fields, widgets: [], key: "", bandKey: "" };
+        $("sheet").classList.add("open");
+        requestAnimationFrame(() => {
+          sheetWidgets.forEach((w) => w.update());
+          requestPlot();
+        });
+      }
+      function requestPlot() {
+        const v = dynView;
+        if (!v) return;
+        const w = v.wrap.clientWidth;
+        const h = Math.round(Math.min(w * 0.62, innerHeight * (landscape() ? 0.55 : 0.34)));
+        v.wrap.style.height = h + "px";
+        const req = { t: "plot", node: v.node, kind: v.kind, sel: v.sel, w, h };
+        if (!DEMO) return send(req);
+        const fx = window.URX_FIXTURE && window.URX_FIXTURE.plots[`${v.node}/${v.kind}/${v.sel}`];
+        if (fx) setTimeout(() => onMessage({ ...fx, t: "plot" }));
+      }
+      function replay(c, ops) {
+        for (const op of ops) {
+          if (op[0] === "=") c[op[1]] = op[2];
+          else if (typeof c[op[0]] === "function") c[op[0]](...op.slice(1));
+        }
+      }
+      function showPlot(m) {
+        const v = dynView;
+        if (!v || m.node !== v.node || m.kind !== v.kind) return;
+        if (!m.ops) {
+          v.note.textContent = "이 노드에는 없는 화면입니다.";
+          return;
+        }
+        const dpr = Math.min(devicePixelRatio || 1, 3);
+        v.cv.style.width = m.w + "px";
+        v.cv.style.height = m.h + "px";
+        v.cv.width = Math.round(m.w * dpr);
+        v.cv.height = Math.round(m.h * dpr);
+        const c = v.cv.getContext("2d");
+        c.setTransform(dpr, 0, 0, dpr, 0, 0);
+        c.clearRect(0, 0, m.w, m.h);
+        replay(c, m.ops);
+        v.wrap.classList.toggle("off", !!m.off);
+        v.note.textContent = m.off || "";
+        const bandKey = (m.bands || []).join(",") + "/" + m.sel;
+        if (bandKey !== v.bandKey) {
+          v.bandKey = bandKey;
+          v.bands.textContent = "";
+          (m.bands || []).forEach((b, i) => {
+            const btn = el("button", i === m.sel ? "on" : "", b);
+            btn.onclick = () => {
+              v.sel = i;
+              requestPlot();
+            };
+            v.bands.append(btn);
+          });
+        }
+        // The screen's fields, then the rest of the processor's catalogue (band on, auto makeup…).
+        const key = m.fields.join(",");
+        if (key === v.key) return;
+        v.key = key;
+        v.widgets.forEach((w) => w.bind(null));
+        v.widgets = [];
+        v.fields.textContent = "";
+        const scope = (S.controls.get(m.fields[0]) || {}).scope;
+        for (const id of m.fields) if (S.controls.has(id)) controlRow(S.controls.get(id), v.fields, v.widgets);
+        const rest = [...S.controls.values()].filter(
+          (c) =>
+            c.node === v.node &&
+            !m.fields.includes(c.id) &&
+            c.param !== v.kind + "On" &&
+            (c.scope === scope || c.scope === v.kind),
+        );
+        if (rest.length) {
+          v.fields.append(el("h3", "", "설정"));
+          for (const c of rest) controlRow(c, v.fields, v.widgets);
+        }
+        requestAnimationFrame(() => v.widgets.forEach((w) => w.update()));
+      }
+      function shortLabel(c) {
+        const l = c.label || c.id;
+        const i = l.lastIndexOf(" · ");
+        return i < 0 ? l : l.slice(i + 3);
+      }
+      function closeSheet() {
+        $("sheet").classList.remove("open");
+        if (dynView) send({ t: "plot", node: null });
+        dynView = null;
+      }
+      $("sheet").onclick = (e) => {
+        if (e.target === $("sheet")) closeSheet();
+      };
+
+      function toast(msg) {
+        const t = $("toast");
+        t.textContent = msg;
+        t.classList.add("show");
+        clearTimeout(toast.t);
+        toast.t = setTimeout(() => t.classList.remove("show"), 2200);
+      }
+      let lastOrient = landscape();
+      window.addEventListener("resize", () => {
+        if (landscape() !== lastOrient) {
+          lastOrient = landscape();
+          resetGraph();
+        }
+        if (S.layer === "graph") {
+          drawGraph();
+          fitGraph();
+        }
+        for (const set of subs.values()) for (const w of set) w.update();
+        movePill();
+        if (dynView) requestPlot();
+      });
+
+      // ---- demo data (?demo): what a URX44 sends, for looking at the page alone ----
+      function demoText(id, v) {
+        const c = S.controls.get(id);
+        if (c.kind === "toggle") return v ? "ON" : "OFF";
+        if (c.param === "level") return v < 0.02 ? "-∞" : ((v - 0.75) * 60).toFixed(1).replace(/^(?=\d)/, "+") + " dB";
+        if (c.param === "pan")
+          return Math.abs(v - 0.5) < 0.01
+            ? "C"
+            : v < 0.5
+              ? "L" + Math.round((0.5 - v) * 126)
+              : "R" + Math.round((v - 0.5) * 126);
+        return Math.round(v * 100) + "%";
+      }
+      const DEMO_NAMES = {
+        level: "레벨",
+        mute: "켜기",
+        pan: "팬",
+        cue: "CUE",
+        chOn: "채널 ON",
+        gain: "게인",
+        phantom: "+48V",
+        hpf: "HPF",
+        compOn: "COMP",
+        eqOn: "EQ",
+        threshold: "Threshold",
+        ratio: "Ratio",
+        attack: "Attack",
+        release: "Release",
+        freq: "Freq",
+        q: "Q",
+        tap: "PRE",
+        phonesLevel: "헤드폰 레벨",
+        cueInterrupt: "CUE 인터럽트",
+        mono: "MONO",
+        oscOn: "OSC ON",
+      };
+      function demoGraphFollows(id, v) {
+        const m = /^(.+)\/tap@(.+)$/.exec(id);
+        if (!m || !S.graph) return;
+        const w = S.graph.wires.find((x) => x.from === m[1] && x.to === m[2]);
+        if (w) {
+          w.tap = v ? "pre" : "post";
+          if (S.layer === "graph") drawGraph();
+        }
+      }
+      // A recorded session (?demo with window.URX_FIXTURE set before load): the app's own messages.
+      function fixture() {
+        for (const m of window.URX_FIXTURE.messages) onMessage(m);
+        setConn(true);
+        if (Q.get("node") && Q.get("kind")) openDyn(Q.get("node"), Q.get("kind"), Number(Q.get("sel")) || 0);
+      }
+      function demo() {
+        const ch = [
+          ["ch1", "CH 1", "보컬"],
+          ["ch2", "CH 2", "통기타"],
+          ["ch3", "CH 3", "베이스"],
+          ["ch4", "CH 4", "코러스"],
+          ["ch_5_6", "CH 5/6", "드럼"],
+          ["ch_7_8", "CH 7/8", "키보드"],
+          ["ch_9_10", "CH 9/10", "MR"],
+          ["ch_11_12", "CH 11/12", "클릭"],
+        ];
+        S.nodes = [
+          ...ch.map(([id, label]) => ({ id, label, kind: "channel" })),
+          { id: "bus.fx1", label: "FX 1", kind: "bus" },
+          { id: "bus.fx2", label: "FX 2", kind: "bus" },
+          { id: "bus.mix1", label: "MIX 1", kind: "bus" },
+          { id: "bus.mix2", label: "MIX 2", kind: "bus" },
+          { id: "bus.stereo", label: "STEREO", kind: "bus" },
+          { id: "bus.mon1", label: "MONITOR 1", kind: "output" },
+          { id: "bus.mon2", label: "MONITOR 2", kind: "output" },
+          { id: "bus.osc", label: "OSCILLATOR", kind: "input" },
+        ];
+        const cs = [];
+        const add = (node, param, kind, scope) =>
+          cs.push({
+            id: `${node}/${param}${scope ? "@" + scope : ""}`,
+            node,
+            param,
+            scope,
+            kind,
+            label: `${node} · ${DEMO_NAMES[param] || param}`,
+          });
+        for (const n of [...ch.map((c) => c[0]), "bus.fx1", "bus.fx2"]) {
+          add(n, "level", "continuous");
+          add(n, "mute", "toggle");
+          add(n, "pan", "continuous");
+          add(n, "cue", "toggle");
+          add(n, "chOn", "toggle");
+          for (const b of ["bus.fx1", "bus.fx2"])
+            if (!n.startsWith("bus.")) {
+              add(n, "level", "continuous", b);
+              add(n, "mute", "toggle", b);
+            }
+          for (const b of ["bus.mix1", "bus.mix2"]) {
+            add(n, "level", "continuous", b);
+            add(n, "mute", "toggle", b);
+            add(n, "pan", "continuous", b);
+            add(n, "tap", "toggle", b);
+          }
+          if (!n.startsWith("bus.")) {
+            add(n, "gain", "continuous");
+            add(n, "phantom", "toggle");
+            add(n, "hpf", "toggle");
+            add(n, "compOn", "toggle");
+            add(n, "eqOn", "toggle");
+            for (const p of ["threshold", "ratio", "attack", "release"]) add(n, p, "continuous", "comp");
+            for (const b of ["low", "lowMid", "highMid", "high"])
+              for (const p of ["freq", "gain", "q"]) add(n, p, "continuous", "eq." + b);
+          }
+        }
+        for (const m of ["bus.mix1", "bus.mix2"]) {
+          add(m, "level", "continuous");
+          add(m, "mute", "toggle");
+          add(m, "cue", "toggle");
+          add(m, "eqOn", "toggle");
+        }
+        add("bus.stereo", "level", "continuous");
+        add("bus.stereo", "chOn", "toggle");
+        add("bus.stereo", "cue", "toggle");
+        for (const m of ["bus.mon1", "bus.mon2"]) {
+          add(m, "level", "continuous");
+          add(m, "phonesLevel", "continuous");
+          add(m, "cueInterrupt", "toggle");
+          add(m, "mono", "toggle");
+        }
+        add("bus.osc", "level", "continuous");
+        add("bus.osc", "oscOn", "toggle");
+        S.controls = new Map(cs.map((c) => [c.id, c]));
+        // Each layer its own mix, so a layer switch visibly moves every fader.
+        const mixes = {
+          "": [0.78, 0.7, 0.62, 0.55, 0.74, 0.66, 0.4, 0, 0.6, 0.45],
+          "bus.mix1": [0.86, 0.42, 0.3, 0.7, 0.52, 0.2, 0.66, 0.8, 0.35, 0.3],
+          "bus.mix2": [0.5, 0.82, 0.74, 0.35, 0.62, 0.7, 0.55, 0.78, 0.25, 0.2],
+          "bus.fx1": [0.68, 0.55, 0, 0.6, 0.2, 0.4, 0, 0, 0, 0],
+          "bus.fx2": [0.4, 0.62, 0, 0.3, 0.5, 0.2, 0, 0, 0, 0],
+        };
+        const order = [...ch.map((c) => c[0]), "bus.fx1", "bus.fx2"];
+        for (const c of cs) {
+          let v = c.kind === "toggle" ? (c.param === "chOn" ? 1 : 0) : 0.5;
+          const i = order.indexOf(c.node);
+          if (c.param === "level" && i >= 0) v = mixes[c.scope || ""][i];
+          if (c.node.startsWith("bus.") && c.param === "level" && !c.scope) v = 0.75;
+          if (c.param === "tap" && ["ch1", "ch2", "ch4"].includes(c.node)) v = 1;
+          if (c.param === "mute" && c.scope === "bus.mix1" && c.node === "ch_11_12") v = 1;
+          if (c.param === "pan") v = { ch2: 0.35, ch3: 0.68, ch4: 0.6 }[c.node] ?? 0.5;
+          if (c.param === "cue" && c.node === "ch1") v = 1;
+          S.values[c.id] = v;
+          S.texts[c.id] = demoText(c.id, v);
+        }
+        const col = (x, list, gap = 66) =>
+          list.map(([id, label, column, sub], i) => ({ id, label, column, sub, x, y: i * gap }));
+        S.graph = {
+          nodes: [
+            ...col(
+              0,
+              [
+                ["in.ml12", "MIC/LINE 1/2", "input", "보컬 · 통기타"],
+                ["in.ml34", "MIC/LINE 3/4", "input", "베이스 · 코러스"],
+                ["in.daw", "USB DAW 1/2", "input", "드럼"],
+                ["in.daw2", "USB DAW 3/4", "input", "키보드"],
+                ["in.daw3", "USB DAW 5/6", "input", "MR"],
+                ["in.daw4", "USB DAW 7/8", "input", "클릭"],
+              ],
+              100,
+            ),
+            ...col(
+              300,
+              ch.map(([id, label, sub]) => [id, label, "channel", sub]),
+            ).map((n) => ({ ...n, y: n.y + 10 })),
+            ...col(
+              600,
+              [
+                ["bus.fx1", "FX 1", "bus", "REV-X Hall"],
+                ["bus.fx2", "FX 2", "bus", "Delay"],
+                ["bus.mix1", "MIX 1", "bus", "보컬 인이어"],
+                ["bus.mix2", "MIX 2", "bus", "웨지 모니터"],
+                ["bus.stereo", "STEREO", "bus", "메인 PA"],
+              ],
+              110,
+            ),
+            ...col(
+              900,
+              [
+                ["out.main", "MAIN OUT", "output", "PA"],
+                ["out.line", "LINE OUT", "output", "웨지"],
+                ["bus.mon1", "MONITOR 1", "output", "엔지니어"],
+                ["bus.mon2", "MONITOR 2", "output", "인이어"],
+              ],
+              130,
+            ),
+          ],
+          wires: [],
+        };
+        const W = (from, to, on = true) =>
+          S.graph.wires.push({
+            from,
+            to,
+            on,
+            tap: to.startsWith("bus.mix") ? (S.values[`${from}/tap@${to}`] ? "pre" : "post") : undefined,
+          });
+        W("in.ml12", "ch1");
+        W("in.ml12", "ch2");
+        W("in.ml34", "ch3");
+        W("in.ml34", "ch4");
+        W("in.daw", "ch_5_6");
+        W("in.daw2", "ch_7_8");
+        W("in.daw3", "ch_9_10");
+        W("in.daw4", "ch_11_12");
+        for (const c of ch.map((x) => x[0])) {
+          if (c !== "ch_11_12") W(c, "bus.stereo");
+          W(c, "bus.mix1", c !== "ch_11_12");
+          W(c, "bus.mix2");
+        }
+        for (const c of ["ch1", "ch2", "ch4"]) {
+          W(c, "bus.fx1");
+          W(c, "bus.fx2");
+        }
+        W("bus.fx1", "bus.stereo");
+        W("bus.fx2", "bus.stereo");
+        W("bus.fx1", "bus.mix1");
+        W("bus.stereo", "out.main");
+        W("bus.mix2", "out.line");
+        W("bus.stereo", "bus.mon1");
+        W("bus.mix1", "bus.mon2");
+        setConn(true);
+        setLive(true);
+        build();
+        if (Q.get("layer")) showLayer(Q.get("layer"));
+        if (Q.get("mode")) G.mode = Q.get("mode");
+        if (Q.get("depth")) G.depth = Q.get("depth");
+        if (Q.get("sel")) {
+          for (const id of Q.get("sel").split(",")) G.sel.add(id);
+          drawGraph();
+        }
+        if (Q.get("node")) openNode(Q.get("node"));
+      }
+
+      if (!DEMO && !localStorage.getItem("urxPin")) showPair();
+      connect();
+      requestAnimationFrame(() =>
+        requestAnimationFrame(() => {
+          document.body.classList.remove("instant");
+          for (const set of subs.values()) for (const w of set) w.update();
+          movePill();
+        }),
+      );
+    </script>
+  </body>
+</html>

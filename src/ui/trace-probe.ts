@@ -33,6 +33,7 @@ import { clonePlanState, diffPlans, type PlanPatch } from "../core/plan-history"
 export type WriteSource =
   | "ui"
   | "midi"
+  | "remote"
   | "refetch"
   | "follow-direct"
   | "follow-scoped"

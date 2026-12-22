@@ -111,6 +111,8 @@ import type { SimEdit, SimValue } from "./core/sim-map";
 import { fxHeldWrites } from "./core/sim-map-processors";
 import { rateHold, rateHoldReason, simLocks, type SimLockReasons, type SimLockState } from "./core/sim-locks";
 import { MidiControl } from "./ui/midi";
+import { RemoteControl } from "./ui/remote";
+import type { BoundControl } from "./core/midi/controls";
 import { showConsent } from "./ui/consent";
 import { initDropzone } from "./ui/dropzone";
 import { watchToolbarEdge } from "./ui/toolbar-edge";
@@ -1172,6 +1174,7 @@ function settleLockedEdit(source: WriteSource, written?: Iterable<string>): void
   if (patch.length) {
     repaintPatched(patchTouch(patch));
     midi?.scheduleFeedback();
+    remote?.planChanged();
     simView?.planChanged();
   }
   setStatus(t().status.consoleLockedEditPutBack);
@@ -1923,6 +1926,7 @@ function takeUnitStateNotify(paramId: number, y: number, value: number): boolean
     sceneVersions.current++;
     unitScene = { ...unitScene, current: value };
     simView?.unitStateChanged();
+    remote?.planChanged();
     return true;
   }
   if (paramId === PARAMS.SCENE_CURSOR.id) {
@@ -1999,6 +2003,7 @@ function rereadScenePointers(): void {
       if (sceneVersions.current === since.current) unitScene = { ...unitScene, current };
       if (sceneVersions.cursor === since.cursor && cursor !== unitScene.cursor) takeUnitCursor(cursor);
       simView?.unitStateChanged();
+      remote?.planChanged();
     })
     .catch((err: unknown) => stopLiveOnError(err));
 }
@@ -2096,6 +2101,7 @@ function renderCues(): void {
   refreshInspectorCue();
   renderCueBar();
   midi?.scheduleFeedback();
+  remote?.planChanged();
   simView?.unitStateChanged();
 }
 
@@ -2133,9 +2139,50 @@ const graph = new Graph(graphHost, getModel(modelId), plan, {
   },
 });
 
+// An edit an external surface (a MIDI desk, the phone remote) applied: recorded and sent like
+// any app edit, and repainted through the coalesced follow reflect, since a controller sweep
+// arrives at wire rate.
+// Why an external surface's write is refused right now, or null. See the MIDI hooks below for
+// why each latch is here and why the follow-side reads and modals are not.
+function externalBlocked(): string | null {
+  return switchRead
+    ? t().status.busySwitchRead
+    : flow.busy || deviceLinkHolder === "run"
+      ? t().status.midiBusy
+      : consoleLockHolds()
+        ? t().status.consoleLockedNotSent
+        : null;
+}
+
+function applyExternalEdit(
+  source: "midi" | "remote",
+  control: BoundControl,
+  mirrored: boolean,
+  keys: readonly string[],
+): void {
+  markChanged(source, [
+    ...keys,
+    ...alignLinkedSendPans(plan, withLinkedPartner(getModel(modelId), plan, control.node)),
+  ]);
+  followDirtyNodes.add(control.node);
+  // A channel's input-stage control writes the jack or source it reads.
+  if (control.writes?.kind === "node" && control.writes.node) followDirtyNodes.add(control.writes.node);
+  const partner = mirrored ? partnerChannel(getModel(modelId), control.node) : undefined;
+  if (partner) followDirtyNodes.add(partner);
+  requestReflect();
+  // An app edit like any other: the entry markChanged opened commits at its own
+  // boundary, which records the keys as the operator's and makes the edit undoable.
+  // No wire repaint here: the reflect requested above redraws them. Its direct
+  // branch ends in graph.repaintDirtyNodes, whose own tail is redrawWires, and both
+  // sites carry the same `!graphHost.hidden` guard — so a toggle's wire dimming
+  // lands either way, at most one reflect window (REFLECT_MIN_MS) later.
+}
+
 // External MIDI control (desktop only, assigned in the !DEMO block below).
 // Declared before the console so its learn hooks can close over the variable.
 let midi: MidiControl | null = null;
+// The phone remote (ui/remote.ts), assigned beside the MIDI control.
+let remote: RemoteControl | null = null;
 
 // MIDI-learn hooks, shared by every surface a control can be armed from: the
 // CONSOLE strips and the channel tuning screens. One object, so the two cannot
@@ -3287,6 +3334,7 @@ function setLiveUi(on: boolean): void {
 function deactivateLive(status?: string, ending: LinkSessionEnding<unknown> = ["off"]): void {
   if (!liveSessionUp) return;
   liveSessionUp = false;
+  remote?.planChanged();
   fxReseeds.clear();
   midi?.probeMark("live:off");
   // Nothing keeps the plan and the unit together from here, so the output side closes
@@ -3465,6 +3513,7 @@ function applyEdit(source: WriteSource, written?: Iterable<string>): void {
   planWrites.note(written);
   live?.schedule();
   midi?.scheduleFeedback();
+  remote?.planChanged();
   simView?.planChanged();
   planHistory?.note();
 }
@@ -3477,6 +3526,7 @@ function applyEdit(source: WriteSource, written?: Iterable<string>): void {
 function planValuesChanged(): void {
   traceProbe?.sample("device-action");
   midi?.scheduleFeedback();
+  remote?.planChanged();
   simView?.planChanged();
 }
 
@@ -3821,6 +3871,7 @@ function applyStaticI18n(): void {
   $("btn-fetch").textContent = fetchAbort ? m.toolbar.fetchCancel : m.toolbar.fetchDevice;
   $("btn-write").textContent = writeAbort ? m.toolbar.writeCancel : m.toolbar.writeDevice;
   $("btn-midi").textContent = m.midi.menuItem;
+  $("btn-remote").textContent = remote?.isRunning() ? m.remote.menuItemOn : m.remote.menuItem;
   $("btn-device-setup").textContent = m.deviceSetup.menuItem;
   $("btn-compare").textContent = compareAbort ? m.toolbar.compareCancel : m.toolbar.compare;
   $("btn-selftest").textContent = selfTestAbort ? m.toolbar.selfTestCancel : m.toolbar.selfTest;
@@ -4123,6 +4174,7 @@ function switchSide(channelId: string, side: JackSide, origin: "app" | "device")
   consoleView.refresh();
   if (inspectorNodes(getModel(modelId), plan, selection).includes(channelId)) rebuildInspectorNow();
   midi?.scheduleFeedback();
+  remote?.planChanged();
   if (origin !== "app" || !liveSessionUp) return;
   const model = getModel(modelId);
   const raw = encodeStereoSide(model, channelId, side);
@@ -4506,6 +4558,7 @@ function loadPlan(next: Plan, { readHoldsLatch = false }: { readHoldsLatch?: boo
   planHistory?.reset();
   // Reload the (per-model) MIDI mappings and resync the controller to the new plan.
   midi?.onModelChanged();
+  remote?.onModelChanged();
   return true;
 }
 
@@ -6800,6 +6853,7 @@ if (!DEMO) {
         // exactly this one even when its disconnect lands after a later connect.
         liveEpoch = device.epoch;
         liveSessionUp = true;
+        remote?.planChanged();
         // A Clip Safe the unit announced while the session was starting shows from here.
         paintClipSafe();
         // A read the watch makes can be the one that finds the link dead (a device-lost push
@@ -6887,24 +6941,7 @@ if (!DEMO) {
       enabled: () => liveSessionUp,
       writeHeld: (param, y, value) => writeHeldDeviceValue(param, y, value),
     },
-    onApplied: (control, mirrored, keys) => {
-      markChanged("midi", [
-        ...keys,
-        ...alignLinkedSendPans(plan, withLinkedPartner(getModel(modelId), plan, control.node)),
-      ]);
-      followDirtyNodes.add(control.node);
-      // A channel's input-stage control writes the jack or source it reads.
-      if (control.writes?.kind === "node" && control.writes.node) followDirtyNodes.add(control.writes.node);
-      const partner = mirrored ? partnerChannel(getModel(modelId), control.node) : undefined;
-      if (partner) followDirtyNodes.add(partner);
-      requestReflect();
-      // An app edit like any other: the entry markChanged opened commits at its own
-      // boundary, which records the keys as the operator's and makes the edit undoable.
-      // No wire repaint here: the reflect requested above redraws them. Its direct
-      // branch ends in graph.repaintDirtyNodes, whose own tail is redrawWires, and both
-      // sites carry the same `!graphHost.hidden` guard — so a toggle's wire dimming
-      // lands either way, at most one reflect window (REFLECT_MIN_MS) later.
-    },
+    onApplied: (control, mirrored, keys) => applyExternalEdit("midi", control, mirrored, keys),
     // The operator-started latches, a strict subset of what the history refuses under:
     // a Fetch or a Live-sync start holds the plan for seconds and the latter then
     // snapshots it as device truth, a file flow can replace the plan outright, and a
@@ -6924,14 +6961,7 @@ if (!DEMO) {
     // itself counted by modalOpen(). A read that carries a model switch says so instead
     // (see switchRead).
     // Console Lock holds the session: every control a desk drives writes to the unit.
-    blocked: () =>
-      switchRead
-        ? t().status.busySwitchRead
-        : flow.busy || deviceLinkHolder === "run"
-          ? t().status.midiBusy
-          : consoleLockHolds()
-            ? t().status.consoleLockedNotSent
-            : null,
+    blocked: externalBlocked,
     // Both arming surfaces repaint: learn mode, the armed control and the mapping
     // set all decide what they draw, and a tuning screen open over the console is
     // the one the operator is looking at.
@@ -6942,6 +6972,28 @@ if (!DEMO) {
     onStatus: setStatus,
   });
   $("btn-midi").addEventListener("click", () => midi?.toggleWindow());
+
+  // Phone remote: one more external surface, on the same catalogue, gates and funnel as the
+  // MIDI desk above (ui/remote.ts). The shell serves the phone page and checks the PIN.
+  remote = new RemoteControl({
+    getModel: () => getModel(modelId),
+    getPlan: () => plan,
+    cue: {
+      has: (node) => cues.has(node),
+      set: (node, on) => setCue(node, on, "app"),
+      enabled: () => liveSessionUp,
+      writeHeld: (param, y, value) => writeHeldDeviceValue(param, y, value),
+    },
+    blocked: externalBlocked,
+    onApplied: (control, mirrored, keys) => applyExternalEdit("remote", control, mirrored, keys),
+    isLive: () => liveSessionUp,
+    getScene: () => unitScene.current,
+    onStatus: (msg) => setStatus(msg),
+    onRunningChanged: (on) => {
+      $("btn-remote").textContent = on ? t().remote.menuItemOn : t().remote.menuItem;
+    },
+  });
+  $("btn-remote").addEventListener("click", () => void remote?.toggle());
 
   // Device setup: the unit's SETUP > GENERAL settings — brightness, auto power off,
   // the date/time formats and time zone, the HDMI and USB Main pages, the menu

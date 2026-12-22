@@ -694,7 +694,10 @@ carries a one-line map of the same directories and points here.
   would put it behind that (style.css, the overlay ladder) / `licenses.ts` third-party license modal (parses the bundled cargo-about page with
   DOMParser and renders it as app DOM — a collapsed family index whose header rows unfold their license
   texts, text nodes only, released on close; no iframe, since WKWebView subframe scrollbars are a separate
-  broken code path; File menu, desktop only) / `midi.ts` MIDI orchestration (Device menu → opens the MIDI
+  broken code path; File menu, desktop only) / `remote.ts` phone remote (Device menu → Phone remote; a LAN
+  WebSocket server in `src-tauri/src/remote.rs` serves the page in `src-tauri/remote/index.html` behind a PIN, and
+  every write from the phone takes the MIDI path: `bindControl` → `applyControlWrite` → `markChanged`; `remote-plot.ts`
+  runs the tuning screens' own plot descriptors against a recording canvas and sends the calls for the phone to replay) / `midi.ts` MIDI orchestration (Device menu → opens the MIDI
   control **window**; owns the ports, the engine, the learn state and the per-model persistence under
   `urx-midi`; wires the arming hooks and the feedback into `markChanged`/follow application). The panel
   itself is a separate OS window — `midi.html` + `src/midi-window.ts`, a second Vite entry dropped from the
