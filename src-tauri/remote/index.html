@@ -133,7 +133,7 @@
   <div id="legend"><span><i style="background:#3ec46d"></i>입력</span><span><i style="background:#4aa3ff"></i>채널</span><span><i style="background:#f2a93b"></i>버스</span><span><i style="background:#c38cff"></i>출력</span></div>
   <div id="gbar"><div id="gchips"></div>
     <div id="gopts" class="off"><div class="seg" id="gmode"><button data-v="dim" class="on">흐리게</button><button data-v="hide">숨기기</button></div>
-      <div class="seg" id="gdepth"><button data-v="near" class="on">직접 연결</button><button data-v="path">신호 경로 전체</button></div>
+      <div class="seg" id="gdepth"><button data-v="path" class="on">신호 흐름 전체</button><button data-v="near">바로 옆만</button></div>
       <button id="gclear">해제</button></div></div>
   <button id="fit">전체 보기</button></div>
 <div id="more" class="page"></div>
@@ -373,7 +373,7 @@ const NS = "http://www.w3.org/2000/svg";
 const COLORS = { input: "#3ec46d", channel: "#4aa3ff", bus: "#f2a93b", output: "#c38cff", ducker: "#8a919b" };
 const NH = 40, GAP = 24, COLS = ["input", "channel", "bus", "output"];
 const view = { s: 1, x: 0, y: 0 };
-const G = { sel: new Set(), mode: "dim", depth: "near", nodes: new Map(), wires: new Map(), raf: 0, drawn: false };
+const G = { sel: new Set(), mode: "dim", depth: "path", nodes: new Map(), wires: new Map(), raf: 0, drawn: false };
 let NW = 80;
 function svg(tag, attrs) { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); return e; }
 const colOf = (n) => (COLS.includes(n.column) ? n.column : "output");
