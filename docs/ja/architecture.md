@@ -630,7 +630,9 @@ flowchart TD
   サードパーティライセンスのモーダル (同梱した cargo-about のページを DOMParser で解析し、アプリの DOM として
   描く — 折り畳んだ系統の索引で、ヘッダ行がライセンス本文を展開する。テキストノードのみ、閉じたら解放する。
   iframe を使わないのは WKWebView のサブフレームのスクロールバーが別の壊れたコード経路だからである。File
-  メニュー、デスクトップのみ) / `midi.ts` MIDI のオーケストレーション (Device メニュー → MIDI コントロールの
+  メニュー、デスクトップのみ) / `remote.ts` 携帯リモコン (Device メニュー → Phone remote。`src-tauri/src/remote.rs` の
+  LAN WebSocket サーバーが PIN の後ろで `src-tauri/remote/index.html` を配信し、携帯からの書き込みはすべて MIDI と同じ経路
+  `bindControl` → `applyControlWrite` → `markChanged` を通る) / `midi.ts` MIDI のオーケストレーション (Device メニュー → MIDI コントロールの
   **ウィンドウ**を開く。ポート、エンジン、learn 状態、`urx-midi` 下の機種ごとの永続化を所有し、武装フックと
   フィードバックを `markChanged` / 追従の適用へ配線する)。パネル本体は別の OS ウィンドウであり — `midi.html` +
   `src/midi-window.ts`、デモビルドからは落とす 2 つ目の Vite エントリ (ホスト要素を

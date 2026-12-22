@@ -1115,3 +1115,40 @@ export function restartApp(): Promise<never> {
 export function exitApp(code = 0): Promise<never> {
   return invoke<never>("plugin:process|exit", { code });
 }
+
+// ---- Phone remote ---------------------------------------------------------
+// A LAN server the shell runs (remote.rs): it serves the phone page, checks the PIN, and relays
+// JSON text both ways. The page here decides what every message means (ui/remote.ts).
+
+export type RemoteEvent =
+  | { t: "join"; client: number; agent: string }
+  | { t: "leave"; client: number }
+  | { t: "message"; client: number; text: string };
+
+export interface RemoteInfo {
+  port: number;
+  addresses: string[];
+}
+
+/** Start (or restart) the server. Rejects with a `remote-*` code when the port cannot be bound.
+ *  Null outside Tauri, where there is no shell to host it. */
+export async function remoteStart(
+  port: number,
+  pin: string,
+  onEvent: (e: RemoteEvent) => void,
+): Promise<RemoteInfo | null> {
+  if (!isTauri()) return null;
+  const channel = newChannel<RemoteEvent>(onEvent);
+  return invoke<RemoteInfo>("remote_start", { port, pin, channel });
+}
+
+/** One message to a client, or to every paired client when `client` is omitted. */
+export function remoteSend(text: string, client?: number): Promise<void> {
+  if (!isTauri()) return Promise.resolve();
+  return invoke<void>("remote_send", { text, client: client ?? null });
+}
+
+export function remoteStop(): Promise<void> {
+  if (!isTauri()) return Promise.resolve();
+  return invoke<void>("remote_stop");
+}

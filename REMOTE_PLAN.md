@@ -94,72 +94,43 @@ URX44를 연결한 컴퓨터의 URX Router를 **휴대폰으로 조작**한다.
     - 상세 시트는 폭 600px까지만 쓴다
     - 회전하면 도식을 다시 만든다(`resetGraph`). iPhone 노치는 `safe-area-inset`으로 피한다
   - 손가락으로 잡고 있는 컨트롤은 앱의 에코를 무시한다(`held`)
-- [ ] **프론트 연결 `src/ui/remote.ts`** ← 다음 작업
-- [ ] Device 메뉴 「Remote control…」: 주소, PIN, 시작/정지를 보여 준다
-- [ ] i18n `en.ts`/`ja.ts` 문구 추가, 문서 `docs/{en,ja}`
-- [ ] vitest (RemoteControl 메시지 처리)
+  - 페이더·팬·가로 슬라이더 이동 곡선(`--move`): 거리의 90%까지 일정한 속도로 가고 남은 10%에서 부드럽게 멈춘다. CSS `linear()`를 쓰고, 지원하지 않는 브라우저는 `--glide`로 대체한다(12-22)
+- [x] 프론트 연결 `src/ui/remote.ts` (12-22) — 메시지 처리, 상태 방송, graph 전송
+- [x] Device 메뉴 「Phone remote」(`#btn-remote`): 오른쪽 아래 패널에 주소·PIN·접속 수·정지
+- [x] i18n `en.ts`/`ja.ts` `remote` 절 (사용자 문서 `docs/{en,ja}`는 아직)
+- [x] vitest `src/ui/remote.test.ts` (sync·set·거절·잘못된 메시지·graphOf)
 - [ ] Windows 실기 테스트 (URX44 + 폰)
 - [ ] 2단계(B): 카탈로그 밖 조작 (씬 리콜, Input Source, Output Patch, 라우팅 선 편집, 샘플레이트)
 - [ ] 3단계: Android APK (Tauri Android 또는 WebView 래퍼). 자동 재연결, 여러 기기 동시 접속 다듬기
 - [ ] 레벨 미터 표시 (`vd_meters_subscribe` 재사용 검토)
 
-## 4. 다음 할 일 (상세)
+## 4. 구현 위치와 실기 테스트
 
-### 4-1. `src/ui/midi.ts`에서 공용 로직을 꺼낸다 (중복 금지)
+### 4-1. 코드 위치
 
-- `MidiControl` 생성자 안의 `applied:` 훅 본문(약 254~297행)을 export 함수로 꺼낸다.
-  - 이름은 `applyControlWrite(model, plan, control): { mirrored: boolean; keys: string[] }`로 한다.
-  - 이 함수는 `mirrorLinkedPair`와 `mirrorLinkedInsertFx`를 수행하고, appliedKeys, 파트너 키, INSERT_FX_PAIR_KEYS, alsoWrote, alsoKeys를 모은다.
-  - MIDI 쪽은 이 함수를 호출하도록 바꾼다. 동작은 바꾸지 않는다.
-  - CUE(`control.param === "cue"`)는 plan 밖이라 이 함수를 타지 않는다.
-- private `labelOf(id, spoken)`(약 1016행)를 export `controlLabel(model, id, spoken?)`로 꺼낸다. MIDI는 이것을 호출한다.
-- `controls.ts`에 `bindAllControls(model, plan, cue)`를 추가한다. 반환은 `BoundControl[]`이고, `controlNodes(model).flatMap(nodeControls)`와 같다. 상태 스냅샷용이다.
-
-### 4-2. `src/ui/remote.ts` — `RemoteControl`
-
-생성 시 받는 훅은 MidiControl과 같은 모양이다: `getModel`, `getPlan`, `cue`, `blocked`, `onApplied`, `isLive`, `onStatus`.
-
-`set{id,v}`의 처리 순서는 MIDI 엔진 `commit`(src/core/midi/engine.ts 약 480행)과 같다.
-1. `bindControl`로 컨트롤을 얻는다.
-2. `blocked()`이면 `refused`를 보내고 현재 값을 그 클라이언트에 다시 보낸다.
-3. `refuses?.(v)`가 있으면 `refused`를 보낸다.
-4. `set(v)`가 false이면(잠김) 현재 값을 다시 보낸다.
-5. `held()` 또는 `get()` 값이 실제로 바뀌었으면 처리한다.
-   - CUE가 아니면 `applyControlWrite`를 거쳐 `onApplied(control, mirrored, keys)`를 부른다.
-   - main.ts에서는 MIDI의 onApplied 본문을 함수로 꺼내 두 곳이 같이 쓴다. `markChanged("remote", ...)`, `followDirtyNodes`, `requestReflect()`를 포함한다.
-6. 상태 방송(`planChanged()`)은 다음과 같이 한다.
-   - 50ms로 디바운스한다.
-   - `bindAllControls`로 전체 값을 읽고, 직전 스냅샷과 비교해 변경분만 `state`로 보낸다.
-7. 표시 문자열 `x`는 다음과 같이 만든다.
-   - `param === "level"`이면 `posToLevel(Math.round(v * LEVEL_POS_MAX))` dB로 만든다. `LEVEL_OFF_DB`는 "-∞"다.
-   - toggle이면 ON/OFF다.
-   - 그 밖은 일단 %다. 단위 표시(Hz·dB·ms)는 2차 개선이다.
-8. `graph`는 plan의 connections, hidden, positions, nodeNames가 바뀔 때만 다시 보낸다. JSON 비교로 판단한다.
-
-### 4-3. `src/main.ts` 연결 지점
-
-| 할 일 | 위치 |
+| 무엇 | 어디 |
 |---|---|
-| `midi = new MidiControl({...})` 바로 아래에 `remote = new RemoteControl({...})`을 둔다 | 약 6879행 |
-| `midi?.scheduleFeedback()`가 있는 곳마다 `remote?.planChanged()`를 함께 부른다. 행 번호는 바뀌었을 수 있으니 grep으로 찾는다 | 1174, 2098, 3467, 3479, 4125행 |
-| `midi?.onModelChanged()` 옆에 `remote?.onModelChanged()`를 둔다. layout을 다시 보낸다 | 약 4508행 |
-| `WriteSource`에 `"remote"`를 추가한다 | `src/ui/trace-probe.ts` 약 33행 |
-| Live sync 상태가 바뀔 때 `remote?.planChanged()`를 부른다. `live` 플래그 전달용이다. `liveSessionUp` 변수를 쓴다 | — |
-| Device 메뉴에 버튼을 추가한다. `index.html`의 `#btn-midi` 아래에 `#btn-remote`를 두고, 클릭하면 모달로 `http://<IP>:<port>`, PIN, 시작/정지를 보여 준다 | `index.html`, `main.ts` |
+| MIDI와 같이 쓰는 쓰기 경로 | `src/ui/midi.ts`의 `applyControlWrite`, `controlLabel` / `src/core/midi/controls.ts`의 `bindAllControls`, `display()` |
+| 리모컨 본체 | `src/ui/remote.ts`의 `RemoteControl`, `graphOf`, `controlText` |
+| 앱 연결 | `src/main.ts`의 `externalBlocked`, `applyExternalEdit("remote", …)`, `remote?.planChanged()`(`midi?.scheduleFeedback()` 옆마다) |
+| 셸 래퍼 | `src/core/platform.ts`의 `remoteStart`, `remoteSend`, `remoteStop` |
 
-- 포트 기본값은 **8765**이고, PIN은 `crypto.getRandomValues`로 6자리를 만든다.
-- 플랫폼 래퍼는 `src/core/platform.ts`에 둔다: `remoteStart(port, pin, onEvent)`, `remoteSend(text, client?)`, `remoteStop()`. `midiOpenInput`이 `newChannel`을 쓰는 방식과 같게 만든다.
+- `set{id,v}` 처리는 MIDI 엔진 `commit`과 같다: 차단·거절이면 `refused`와 현재 값을 그 폰에만 보낸다. CUE는 plan 밖이라 미러를 거치지 않는다.
+- 상태는 40ms로 묶어 변경분만 보낸다. 컨트롤 목록이 바뀌면 layout을, 연결이 바뀌면 graph를 다시 보낸다.
+- 표시 문자열: 다이내믹스·EQ는 앱과 같은 단위(`formatDyn`), 레벨은 dB, 팬은 L/R, 토글은 ON/OFF, 나머지는 %.
 
-### 4-4. 확인 방법
+### 4-2. 실기 테스트 순서 (Windows)
 
-- 폰 페이지만 볼 때:
-  - `src-tauri/remote/index.html?demo&layer=mix1`을 브라우저로 연다.
-  - `layer=graph&sel=ch1`, `node=ch1`도 쓸 수 있다.
-- 앱과 함께 볼 때:
-  1. `pnpm tauri dev`로 앱을 띄운다.
-  2. Device → Remote control로 서버를 시작한다.
-  3. 같은 Wi-Fi의 폰에서 `http://<PC IP>:8765`에 접속한다.
-- **Windows 방화벽**이 처음 실행할 때 「개인 네트워크 허용」을 묻는다. 허용해야 폰이 붙는다.
+1. `git pull` → `pnpm install` → (처음이면) 플레이스홀더 파일 생성(5절)
+2. **장비 씬을 먼저 저장한다.**
+3. `pnpm tauri dev`로 앱을 띄우고 URX44에 연결한다.
+4. Device 메뉴 → **Phone remote**. 오른쪽 아래에 `http://<PC IP>:8765`와 PIN이 뜬다.
+5. Windows 방화벽이 물으면 **개인 네트워크 허용**.
+6. 같은 Wi-Fi의 폰 브라우저로 그 주소에 접속해 PIN 입력.
+7. 확인할 것: 페이더 양방향(폰→앱·장비, 앱→폰), 레이어 전환 글라이드, 도식, Live sync 중 차단 메시지, 폰 화면 잠금 후 재접속.
+
+- 폰 페이지만 볼 때: `src-tauri/remote/index.html?demo&layer=mix1`(`layer=graph&sel=ch1`, `node=ch1` 가능).
+- 주소가 VPN 쪽 IP로 나오면 VPN을 끄거나 `ipconfig`의 Wi-Fi IP로 접속한다.
 
 ## 5. 환경 준비
 
@@ -206,7 +177,7 @@ cargo fmt && pnpm format                    # 커밋 전
 
 ## 7. 알려진 문제·메모
 
-- 데모의 상세 화면 이름은 임시다. 실제로는 앱의 `controlLabel`(MIDI 화면과 같은 이름)을 받는다.
-- dB 외 값은 % 표시다(4-2의 7번 참고).
-- 도식의 선 ON/OFF 기준은 아직 정하지 않았다. 후보는 송출 레벨 -∞ 또는 `params.on === false` 또는 mute 컨트롤이다. 연결할 때 정한다.
+- ⏸ 실제 장비·폰으로는 아직 한 번도 돌려 보지 않았다(12-22 기준, 단위 테스트와 데모 페이지만 확인).
+- 도식의 선 ON/OFF는 `params.on !== false`로 정했다. 송출 레벨 -∞는 아직 반영하지 않는다.
+- 상세 시트는 그래프 없이 숫자만 보인다. EQ·COMP·GATE 전용 화면(앱 `dyn-plot.ts`·`dyn-freq-plot.ts` 재사용)은 다음 후보다.
 - `lan_addresses()`는 기본 경로 인터페이스 하나만 준다. VPN이 켜져 있으면 엉뚱한 IP가 나올 수 있다.
