@@ -63,19 +63,33 @@
   #diagram { position:relative; overflow:hidden; touch-action:none; background:
              radial-gradient(circle, #23262b 1px, transparent 1px) 0 0/22px 22px; }
   #diagram svg { width:100%; height:100%; display:block; }
-  .gnode rect { rx:8; stroke-width:1.5; transition:opacity .3s, stroke-width .2s; }
+  .gnode { cursor:pointer; }
+  .gnode rect { rx:8; stroke-width:1.5; transition:stroke-width .2s, fill .2s; }
   .gnode text { font-size:11.5px; font-weight:700; fill:var(--text); pointer-events:none; }
   .gnode .sub { font-size:10px; font-weight:500; fill:var(--dim); }
-  .gnode.dim rect { opacity:.35; }
-  .gnode.sel rect { stroke-width:2.5; }
-  .wire { fill:none; stroke-width:1.6; transition:opacity .4s, stroke-width .2s; }
-  .wire.off { opacity:.18; stroke-dasharray:6 6; }
-  .wire.fade { opacity:.08; }
-  .wire.hl { stroke-width:2.6; opacity:1; }
+  .gnode.sel rect.box { stroke-width:3; fill:#2b3038; }
+  .gnode .check { opacity:0; transition:opacity .2s; }
+  .gnode.sel .check { opacity:1; }
+  .wire { fill:none; stroke-width:1.6; transition:stroke-width .2s; }
+  .wire.off { stroke-dasharray:6 6; }
+  .wire.hl { stroke-width:2.6; }
   .wire.new { stroke-dasharray:1; stroke-dashoffset:1; animation:draw .8s ease-out forwards; }
   @keyframes draw { to { stroke-dashoffset:0; } }
   #legend { position:absolute; left:10px; bottom:10px; display:flex; gap:10px; font-size:11px; color:var(--dim); pointer-events:none; }
   #legend i { display:inline-block; width:10px; height:10px; border-radius:3px; margin-right:4px; vertical-align:-1px; }
+  #gbar { position:absolute; left:0; right:0; top:0; padding:8px 10px; display:flex; flex-direction:column; gap:7px;
+          background:linear-gradient(var(--bg) 70%, #15171a00); pointer-events:none; }
+  #gbar > * { pointer-events:auto; }
+  #gchips { display:flex; gap:6px; overflow-x:auto; scrollbar-width:none; align-items:center; min-height:26px; }
+  #gchips .chip { flex:0 0 auto; padding:4px 8px 4px 10px; border-radius:13px; font-size:12px; font-weight:700; color:#111; }
+  #gchips .chip b { margin-left:6px; font-weight:400; opacity:.6; }
+  #gchips .hint { font-size:12px; color:var(--dim); }
+  #gopts { display:flex; gap:8px; align-items:center; transition:opacity .25s; }
+  #gopts.off { opacity:0; pointer-events:none; }
+  .seg { display:flex; border:1px solid var(--line); border-radius:8px; overflow:hidden; }
+  .seg button { padding:5px 10px; font-size:12px; color:var(--dim); transition:background .2s, color .2s; }
+  .seg button.on { background:var(--text); color:var(--bg); }
+  #gclear { margin-left:auto; font-size:12px; color:var(--accent); padding:5px 4px; }
   #fit { position:absolute; right:10px; bottom:10px; padding:7px 12px; border-radius:8px; background:var(--panel); font-size:12px; color:var(--dim); }
   /* more list */
   #more { flex-direction:column; overflow:auto; padding:8px 12px; }
@@ -117,6 +131,10 @@
 <div id="mixer" class="page"><div id="strips"></div><div id="master"></div></div>
 <div id="diagram" class="page"><svg id="gsvg"><g id="gview"><g id="gwires"></g><g id="gnodes"></g></g></svg>
   <div id="legend"><span><i style="background:#3ec46d"></i>입력</span><span><i style="background:#4aa3ff"></i>채널</span><span><i style="background:#f2a93b"></i>버스</span><span><i style="background:#c38cff"></i>출력</span></div>
+  <div id="gbar"><div id="gchips"></div>
+    <div id="gopts" class="off"><div class="seg" id="gmode"><button data-v="dim" class="on">흐리게</button><button data-v="hide">숨기기</button></div>
+      <div class="seg" id="gdepth"><button data-v="near" class="on">직접 연결</button><button data-v="path">신호 경로 전체</button></div>
+      <button id="gclear">해제</button></div></div>
   <button id="fit">전체 보기</button></div>
 <div id="more" class="page"></div>
 <div id="sheet"><div class="body" id="sheetBody"></div></div>
@@ -347,68 +365,156 @@ function buildMore() {
   }
 }
 
-// ---- diagram: the plan's own canvas positions, so it reads like the app's graph ----
+// ---- diagram ------------------------------------------------------------
+// Four columns packed to the screen width, each in the plan's own top-to-bottom order: the
+// app's canvas is far wider than a phone, and scaled down whole its labels cannot be read.
+// Nodes and wires are kept and moved rather than redrawn, so focusing on a selection glides.
 const NS = "http://www.w3.org/2000/svg";
 const COLORS = { input: "#3ec46d", channel: "#4aa3ff", bus: "#f2a93b", output: "#c38cff", ducker: "#8a919b" };
 const NH = 40, GAP = 24, COLS = ["input", "channel", "bus", "output"];
-const view = { s: 1, x: 0, y: 0 }; let selNode = null; const seenWires = new Set();
-function svg(tag, attrs) { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); return e; }
-// Four columns packed to the screen width, each in the plan's own top-to-bottom order: the
-// app's canvas is far wider than a phone, and scaled down whole its labels cannot be read.
+const view = { s: 1, x: 0, y: 0 };
+const G = { sel: new Set(), mode: "dim", depth: "near", nodes: new Map(), wires: new Map(), raf: 0, drawn: false };
 let NW = 80;
-function layoutGraph(g) {
+function svg(tag, attrs) { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); return e; }
+const colOf = (n) => (COLS.includes(n.column) ? n.column : "output");
+function layoutGraph(list) {
   const w = $("diagram").clientWidth || 390;
   NW = Math.max(70, (w - 16 - GAP * (COLS.length - 1)) / COLS.length);
-  const cols = COLS.map((c) => g.nodes.filter((n) => (n.column === c || (c === "output" && !COLS.includes(n.column)))).sort((a, b) => a.y - b.y));
-  const tall = Math.max(...cols.map((c) => c.length)) * (NH + 12);
+  const cols = COLS.map((c) => list.filter((n) => colOf(n) === c).sort((a, b) => a.y - b.y));
+  const tall = Math.max(1, ...cols.map((c) => c.length)) * (NH + 12);
   const pos = new Map();
-  cols.forEach((list, ci) => {
-    const step = tall / Math.max(1, list.length);
-    list.forEach((n, i) => pos.set(n.id, { ...n, x: 8 + ci * (NW + GAP), y: i * step + (step - NH) / 2 }));
+  cols.forEach((col, ci) => {
+    const step = tall / Math.max(1, col.length);
+    col.forEach((n, i) => pos.set(n.id, { x: 8 + ci * (NW + GAP), y: i * step + (step - NH) / 2 }));
   });
   return pos;
 }
+// What a selection keeps: the selected nodes, and either their direct neighbours or the whole
+// signal path through them — everything upstream along the wires in, everything downstream out.
+function related(g) {
+  if (!G.sel.size) return null;
+  const keep = new Set(G.sel);
+  if (G.depth === "near") {
+    for (const w of g.wires) { if (G.sel.has(w.from)) keep.add(w.to); if (G.sel.has(w.to)) keep.add(w.from); }
+  } else {
+    const walk = (dir) => { const todo = [...G.sel]; const seen = new Set(todo);
+      while (todo.length) { const id = todo.pop();
+        for (const w of g.wires) { const [a, b] = dir ? [w.from, w.to] : [w.to, w.from];
+          if (a === id && !seen.has(b)) { seen.add(b); keep.add(b); todo.push(b); } } } };
+    walk(true); walk(false);
+  }
+  const wires = new Set(g.wires.filter((w) => keep.has(w.from) && keep.has(w.to) &&
+    (G.depth === "path" || G.sel.has(w.from) || G.sel.has(w.to))).map((w) => w.from + ">" + w.to));
+  return { keep, wires };
+}
 function drawGraph() {
   const g = S.graph; if (!g) return;
-  const pos = layoutGraph(g);
-  const wires = $("gwires"), nodes = $("gnodes"); wires.textContent = ""; nodes.textContent = "";
-  const linked = new Set();
-  if (selNode) for (const w of g.wires) if (w.from === selNode || w.to === selNode) { linked.add(w.from); linked.add(w.to); }
+  const rel = related(g);
+  const hiding = rel && G.mode === "hide";
+  const shown = hiding ? g.nodes.filter((n) => rel.keep.has(n.id)) : g.nodes;
+  const pos = layoutGraph(shown);
+  const first = !G.drawn; G.drawn = true;
+  // nodes
+  const live = new Set(g.nodes.map((n) => n.id));
+  for (const [id, v] of G.nodes) if (!live.has(id)) { v.el.remove(); G.nodes.delete(id); }
+  for (const n of g.nodes) {
+    let v = G.nodes.get(n.id);
+    if (!v) {
+      const c = COLORS[colOf(n)];
+      const el = svg("g", { class: "gnode" }); el.dataset.id = n.id;
+      el.append(svg("rect", { class: "box", width: NW, height: NH, fill: "#1f2226", stroke: c }), svg("rect", { width: 6, height: NH, fill: c, rx: 3 }));
+      const fit = (e, px) => { if (e.textContent.length * px > NW - 16) { e.setAttribute("textLength", NW - 16); e.setAttribute("lengthAdjust", "spacingAndGlyphs"); } };
+      const t = svg("text", { x: 11, y: n.sub ? 17 : 24 }); t.textContent = n.label; fit(t, 7); el.append(t);
+      if (n.sub) { const st = svg("text", { x: 11, y: 31, class: "sub" }); st.textContent = n.sub; fit(st, 9); el.append(st); }
+      const ck = svg("g", { class: "check" }); ck.append(svg("circle", { r: 8, fill: c }), svg("path", { d: "M-4 0 l3 3 l5 -6", stroke: "#111", "stroke-width": 2, fill: "none" }));
+      el.append(ck);
+      $("gnodes").append(el);
+      const p = pos.get(n.id) || { x: 0, y: 0 };
+      v = { el, ck, x: p.x, y: p.y, a: first ? 1 : 0, tx: p.x, ty: p.y, ta: 1 }; G.nodes.set(n.id, v);
+    }
+    v.ck.setAttribute("transform", `translate(${NW - 4},4)`);
+    v.el.querySelectorAll("rect.box").forEach((r) => r.setAttribute("width", NW));
+    const p = pos.get(n.id);
+    if (p) { v.tx = p.x; v.ty = p.y; }
+    v.ta = !rel || rel.keep.has(n.id) ? 1 : hiding ? 0 : 0.12;
+    v.el.classList.toggle("sel", G.sel.has(n.id));
+    v.el.style.pointerEvents = v.ta === 0 ? "none" : "";
+  }
+  // wires
+  const wkeys = new Set(g.wires.map((w) => w.from + ">" + w.to));
+  for (const [k, v] of G.wires) if (!wkeys.has(k)) { v.el.remove(); G.wires.delete(k); }
   for (const w of g.wires) {
-    const a = pos.get(w.from), b = pos.get(w.to); if (!a || !b) continue;
-    const x1 = a.x + NW, y1 = a.y + NH / 2, x2 = b.x, y2 = b.y + NH / 2, dx = Math.max(GAP, Math.abs(x2 - x1) / 2);
-    const key = w.from + ">" + w.to;
-    const p = svg("path", { d: `M${x1},${y1} C${x1 + dx},${y1} ${x2 - dx},${y2} ${x2},${y2}`, stroke: COLORS[a.column] || "#888", pathLength: 1, class: "wire" });
-    if (!w.on) p.classList.add("off");
-    if (selNode) p.classList.add(w.from === selNode || w.to === selNode ? "hl" : "fade");
-    if (!seenWires.has(key) && seenWires.size) p.classList.add("new");
-    seenWires.add(key); wires.append(p);
+    const k = w.from + ">" + w.to; let v = G.wires.get(k);
+    if (!v) {
+      const from = g.nodes.find((n) => n.id === w.from);
+      const el = svg("path", { stroke: COLORS[from ? colOf(from) : "output"], pathLength: 1, class: "wire" + (first ? "" : " new") });
+      $("gwires").append(el); v = { el, from: w.from, to: w.to, a: first ? 1 : 0 }; G.wires.set(k, v);
+    }
+    v.el.classList.toggle("off", !w.on);
+    const inSel = rel && rel.wires.has(k);
+    v.el.classList.toggle("hl", !!inSel);
+    v.ta = (!rel || inSel ? 1 : hiding ? 0 : 0.06) * (w.on ? 1 : 0.35);
   }
-  for (const n of pos.values()) {
-    const c = COLORS[n.column] || "#888";
-    const gr = svg("g", { class: "gnode", transform: `translate(${n.x},${n.y})` }); gr.dataset.id = n.id;
-    if (selNode && n.id !== selNode && !linked.has(n.id)) gr.classList.add("dim");
-    if (n.id === selNode) gr.classList.add("sel");
-    gr.append(svg("rect", { width: NW, height: NH, fill: "#1f2226", stroke: c }));
-    gr.append(svg("rect", { width: 6, height: NH, fill: c, rx: 3 }));
-    const fit = (e, px) => { if (e.textContent.length * px > NW - 16) { e.setAttribute("textLength", NW - 16); e.setAttribute("lengthAdjust", "spacingAndGlyphs"); } };
-    const t = svg("text", { x: 11, y: n.sub ? 17 : 24 }); t.textContent = n.label; fit(t, 7); gr.append(t);
-    if (n.sub) { const s = svg("text", { x: 11, y: 31, class: "sub" }); s.textContent = n.sub; fit(s, 9); gr.append(s); }
-    nodes.append(gr);
-  }
+  renderBar();
+  animate(first ? 0 : 520);
 }
+// One tween drives everything: node positions and opacity, and the wires re-routed off the
+// nodes' current positions every frame, so a wire never detaches from a gliding node.
+function animate(dur) {
+  cancelAnimationFrame(G.raf);
+  const from = new Map([...G.nodes].map(([id, v]) => [id, { x: v.x, y: v.y, a: v.a }]));
+  const wfrom = new Map([...G.wires].map(([k, v]) => [k, v.a]));
+  const t0 = performance.now();
+  const step = (now) => {
+    const k = dur ? Math.min(1, (now - t0) / dur) : 1; const e = 1 - Math.pow(1 - k, 3);
+    for (const [id, v] of G.nodes) { const f = from.get(id);
+      v.x = f.x + (v.tx - f.x) * e; v.y = f.y + (v.ty - f.y) * e; v.a = f.a + (v.ta - f.a) * e;
+      v.el.setAttribute("transform", `translate(${v.x},${v.y})`); v.el.style.opacity = v.a; }
+    for (const [key, w] of G.wires) {
+      const a = G.nodes.get(w.from), b = G.nodes.get(w.to); if (!a || !b) continue;
+      const x1 = a.x + NW, y1 = a.y + NH / 2, x2 = b.x, y2 = b.y + NH / 2, dx = Math.max(GAP, Math.abs(x2 - x1) / 2);
+      w.el.setAttribute("d", `M${x1},${y1} C${x1 + dx},${y1} ${x2 - dx},${y2} ${x2},${y2}`);
+      w.a = wfrom.get(key) + (w.ta - wfrom.get(key)) * e; w.el.style.opacity = w.a;
+    }
+    if (k < 1) G.raf = requestAnimationFrame(step);
+  };
+  G.raf = requestAnimationFrame(step);
+}
+function renderBar() {
+  const chips = $("gchips"); chips.textContent = "";
+  if (!G.sel.size) chips.append(el("span", "hint", "노드를 눌러 선택 (여러 개 가능) · 길게 누르면 상세"));
+  for (const id of G.sel) {
+    const n = S.graph.nodes.find((x) => x.id === id); if (!n) continue;
+    const c = el("button", "chip", n.label); c.style.background = COLORS[colOf(n)];
+    c.append(el("b", "", "×")); c.onclick = () => { G.sel.delete(id); drawGraph(); };
+    chips.append(c);
+  }
+  $("gopts").classList.toggle("off", !G.sel.size);
+  for (const [box, key] of [["gmode", "mode"], ["gdepth", "depth"]])
+    $(box).querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.v === G[key]));
+}
+for (const [box, key] of [["gmode", "mode"], ["gdepth", "depth"]])
+  $(box).addEventListener("click", (e) => { const v = e.target.dataset && e.target.dataset.v; if (v) { G[key] = v; drawGraph(); } });
+$("gclear").onclick = () => { G.sel.clear(); drawGraph(); };
 function applyView() { $("gview").setAttribute("transform", `translate(${view.x},${view.y}) scale(${view.s})`); }
-function fitGraph() { view.s = 1; view.x = 0; view.y = 12; applyView(); }
-$("fit").onclick = () => { selNode = null; drawGraph(); fitGraph(); };
-{ // one finger pans, two pinch; a tap on a node lights its wires, a second tap opens it
-  const pts = new Map(); let start = null; const box = $("diagram");
+function fitGraph() { view.s = 1; view.x = 0; view.y = 74; applyView(); }
+$("fit").onclick = () => fitGraph();
+{ // one finger pans, two pinch; a tap toggles a node in the selection, a long press opens it
+  const pts = new Map(); let start = null; let longT = 0; const box = $("diagram");
   const snap = () => { const p = [...pts.values()]; const c = { x: (p[0].x + (p[1] || p[0]).x) / 2, y: (p[0].y + (p[1] || p[0]).y) / 2 };
     const d = p[1] ? Math.hypot(p[0].x - p[1].x, p[0].y - p[1].y) : 1; return { c, d, view: { ...view }, moved: false }; };
-  box.addEventListener("pointerdown", (e) => { if (e.target.closest("#fit")) return; box.setPointerCapture(e.pointerId); pts.set(e.pointerId, { x: e.clientX, y: e.clientY }); start = snap(); start.t = e.target; });
+  const nodeAt = (t) => { const g = t && t.closest && t.closest(".gnode"); return g ? g.dataset.id : null; };
+  box.addEventListener("pointerdown", (e) => {
+    if (e.target.closest("#fit, #gbar")) return;
+    box.setPointerCapture(e.pointerId); pts.set(e.pointerId, { x: e.clientX, y: e.clientY }); start = snap(); start.t = e.target;
+    clearTimeout(longT);
+    const id = nodeAt(e.target);
+    if (id && pts.size === 1) longT = setTimeout(() => { if (start && !start.moved) { start.long = true; if ([...S.controls.values()].some((c) => c.node === id)) openNode(id); } }, 480);
+  });
   box.addEventListener("pointermove", (e) => {
     if (!pts.has(e.pointerId) || !start) return; pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
     const now = snap(); const k = pts.size > 1 ? now.d / start.d : 1;
-    if (Math.hypot(now.c.x - start.c.x, now.c.y - start.c.y) > 6 || pts.size > 1) start.moved = true;
+    if (Math.hypot(now.c.x - start.c.x, now.c.y - start.c.y) > 6 || pts.size > 1) { start.moved = true; clearTimeout(longT); }
     const r = box.getBoundingClientRect(); const cx = start.c.x - r.left, cy = start.c.y - r.top;
     view.s = Math.min(4, Math.max(0.15, start.view.s * k));
     const f = view.s / start.view.s;
@@ -416,11 +522,10 @@ $("fit").onclick = () => { selNode = null; drawGraph(); fitGraph(); };
     applyView();
   });
   const end = (e) => {
-    if (!pts.delete(e.pointerId)) return;
-    if (start && !start.moved && !pts.size) {
-      const g = start.t.closest && start.t.closest(".gnode"); const id = g && g.dataset.id;
-      if (id && id === selNode && [...S.controls.values()].some((c) => c.node === id)) openNode(id);
-      else { selNode = id || null; drawGraph(); }
+    if (!pts.delete(e.pointerId)) return; clearTimeout(longT);
+    if (start && !start.moved && !start.long && !pts.size) {
+      const id = nodeAt(start.t);
+      if (id) { if (G.sel.has(id)) G.sel.delete(id); else G.sel.add(id); drawGraph(); }
     }
     start = pts.size ? snap() : null;
   };
@@ -534,7 +639,9 @@ function demo() {
   W("bus.stereo","out.main"); W("bus.mix2","out.line"); W("bus.stereo","bus.mon1"); W("bus.mix1","bus.mon2");
   setConn(true); setLive(true); build();
   if (Q.get("layer")) showLayer(Q.get("layer"));
-  if (Q.get("sel")) { selNode = Q.get("sel"); drawGraph(); }
+  if (Q.get("mode")) G.mode = Q.get("mode");
+  if (Q.get("depth")) G.depth = Q.get("depth");
+  if (Q.get("sel")) { for (const id of Q.get("sel").split(",")) G.sel.add(id); drawGraph(); }
   if (Q.get("node")) openNode(Q.get("node"));
 }
 
