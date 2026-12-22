@@ -12,14 +12,15 @@
   * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
   html,body { margin:0; height:100%; background:var(--bg); color:var(--text);
               font:14px/1.3 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif; overscroll-behavior:none; }
-  body { display:flex; flex-direction:column; padding-top:env(safe-area-inset-top); }
+  body { display:flex; flex-direction:column; padding:env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left); }
+  #head { position:relative; }
   body.instant * { transition:none !important; }
   button { font:inherit; color:inherit; background:none; border:0; padding:0; cursor:pointer; }
   #top { display:flex; align-items:center; gap:8px; padding:10px 12px 6px; }
   #title { font-weight:700; letter-spacing:.5px; }
   .dot { width:8px; height:8px; border-radius:50%; background:#666; }
   .dot.ok { background:var(--on); } .dot.bad { background:var(--accent); }
-  #live { margin-left:auto; font-size:11px; padding:3px 8px; border-radius:10px; border:1px solid var(--line); color:var(--dim); }
+  #live { position:absolute; right:12px; top:9px; font-size:11px; padding:3px 8px; border-radius:10px; border:1px solid var(--line); color:var(--dim); }
   #live.on { color:#fff; background:var(--accent); border-color:var(--accent); }
   #tabs { position:relative; display:flex; gap:6px; padding:4px 10px 8px; overflow-x:auto; scrollbar-width:none; }
   #tabs::-webkit-scrollbar { display:none; }
@@ -28,7 +29,8 @@
   .tab { position:relative; flex:0 0 auto; height:32px; padding:0 13px; border-radius:16px; background:transparent;
          box-shadow:inset 0 0 0 1px var(--line); color:var(--dim); font-weight:600; font-size:13px; transition:color .3s; }
   .tab.sel { color:var(--bg); transition:color .3s .12s; }
-  #hint { padding:0 12px 6px; font-size:12px; color:var(--dim); min-height:18px; }
+  #hint { padding:0 12px 6px; font-size:12px; color:var(--dim); }
+  #hint:empty { display:none; }
   .page { flex:1; display:none; min-height:0; border-top:1px solid var(--line); }
   .page.show { display:flex; }
   #strips { flex:1; display:flex; overflow-x:auto; }
@@ -96,7 +98,7 @@
   /* detail sheet */
   #sheet { position:fixed; inset:0; background:#0000; pointer-events:none; transition:background .3s; }
   #sheet.open { background:#000a; pointer-events:auto; }
-  #sheet .body { position:absolute; left:0; right:0; bottom:0; max-height:82%; overflow:auto; background:var(--bg);
+  #sheet .body { position:absolute; left:0; right:0; bottom:0; margin:0 auto; width:min(100%, 600px); max-height:82%; overflow:auto; background:var(--bg);
                  border-radius:14px 14px 0 0; padding:6px 14px 24px; transform:translateY(100%); transition:transform .38s cubic-bezier(.2,.8,.25,1); }
   #sheet.open .body { transform:none; }
   #sheet h2 { margin:8px 0 4px; font-size:17px; display:flex; align-items:center; }
@@ -122,11 +124,31 @@
   #toast { position:fixed; left:50%; bottom:24px; transform:translateX(-50%); background:#333a; backdrop-filter:blur(6px);
            padding:8px 14px; border-radius:8px; font-size:12px; opacity:0; transition:opacity .2s; pointer-events:none; }
   #toast.show { opacity:1; }
+  /* Landscape on a phone: height is the scarce side. The header folds into one row, the
+     strips tighten so the faders keep their travel, and the diagram fits its height. */
+  @media (orientation: landscape) and (max-height: 560px) {
+    #head { display:flex; align-items:center; }
+    #top { padding:6px 4px 6px 12px; }
+    #title { display:none; }
+    #tabs { flex:1; padding:6px 90px 6px 6px; }
+    #pill { top:6px; }
+    .tab { height:28px; padding:0 11px; }
+    #pill { height:28px; }
+    #live { top:50%; transform:translateY(-50%); }
+    .strip { gap:4px; padding:5px 4px 6px; }
+    .name { padding:3px 0; }
+    .btn { padding:4px 0; }
+    .fader { min-height:60px; }
+    #gbar { flex-direction:row; align-items:center; gap:10px; padding:6px 10px; }
+    #gchips { flex:1; min-width:0; }
+    #legend { display:none; }
+    #sheet .body { max-height:92%; }
+  }
 </style>
 </head>
 <body class="instant">
-<div id="top"><span class="dot" id="conn"></span><span id="title">URX Remote</span><span id="live">LIVE OFF</span></div>
-<div id="tabs"><div id="pill"></div></div>
+<div id="head"><div id="top"><span class="dot" id="conn"></span><span id="title">URX Remote</span></div>
+<div id="tabs"><div id="pill"></div></div><span id="live">LIVE OFF</span></div>
 <div id="hint"></div>
 <div id="mixer" class="page"><div id="strips"></div><div id="master"></div></div>
 <div id="diagram" class="page"><svg id="gsvg"><g id="gview"><g id="gwires"></g><g id="gnodes"></g></g></svg>
@@ -371,17 +393,20 @@ function buildMore() {
 // Nodes and wires are kept and moved rather than redrawn, so focusing on a selection glides.
 const NS = "http://www.w3.org/2000/svg";
 const COLORS = { input: "#3ec46d", channel: "#4aa3ff", bus: "#f2a93b", output: "#c38cff", ducker: "#8a919b" };
-const NH = 40, GAP = 24, COLS = ["input", "channel", "bus", "output"];
+let NH = 40; const GAP = 24, COLS = ["input", "channel", "bus", "output"];
 const view = { s: 1, x: 0, y: 0 };
 const G = { sel: new Set(), mode: "dim", depth: "path", nodes: new Map(), wires: new Map(), raf: 0, drawn: false };
 let NW = 80;
 function svg(tag, attrs) { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); return e; }
 const colOf = (n) => (COLS.includes(n.column) ? n.column : "output");
+const landscape = () => innerWidth > innerHeight && innerHeight <= 560;
 function layoutGraph(list) {
   const w = $("diagram").clientWidth || 390;
-  NW = Math.max(70, (w - 16 - GAP * (COLS.length - 1)) / COLS.length);
+  // Wide screens stop the nodes growing: past ~170px a box only spreads its label out.
+  NW = Math.min(170, Math.max(70, (w - 16 - GAP * (COLS.length - 1)) / COLS.length));
   const cols = COLS.map((c) => list.filter((n) => colOf(n) === c).sort((a, b) => a.y - b.y));
-  const tall = Math.max(1, ...cols.map((c) => c.length)) * (NH + 12);
+  const tall = Math.max(1, ...cols.map((c) => c.length)) * (NH + (landscape() ? 6 : 12));
+  G.w = 16 + COLS.length * NW + GAP * (COLS.length - 1); G.h = tall;
   const pos = new Map();
   cols.forEach((col, ci) => {
     const step = tall / Math.max(1, col.length);
@@ -424,8 +449,8 @@ function drawGraph() {
       const el = svg("g", { class: "gnode" }); el.dataset.id = n.id;
       el.append(svg("rect", { class: "box", width: NW, height: NH, fill: "#1f2226", stroke: c }), svg("rect", { width: 6, height: NH, fill: c, rx: 3 }));
       const fit = (e, px) => { if (e.textContent.length * px > NW - 16) { e.setAttribute("textLength", NW - 16); e.setAttribute("lengthAdjust", "spacingAndGlyphs"); } };
-      const t = svg("text", { x: 11, y: n.sub ? 17 : 24 }); t.textContent = n.label; fit(t, 7); el.append(t);
-      if (n.sub) { const st = svg("text", { x: 11, y: 31, class: "sub" }); st.textContent = n.sub; fit(st, 9); el.append(st); }
+      const t = svg("text", { x: 11, y: n.sub ? NH / 2 - 3 : NH / 2 + 4 }); t.textContent = n.label; fit(t, 7); el.append(t);
+      if (n.sub) { const st = svg("text", { x: 11, y: NH / 2 + 11, class: "sub" }); st.textContent = n.sub; fit(st, 9); el.append(st); }
       const ck = svg("g", { class: "check" }); ck.append(svg("circle", { r: 8, fill: c }), svg("path", { d: "M-4 0 l3 3 l5 -6", stroke: "#111", "stroke-width": 2, fill: "none" }));
       el.append(ck);
       $("gnodes").append(el);
@@ -502,7 +527,19 @@ for (const [box, key] of [["gmode", "mode"], ["gdepth", "depth"]])
   $(box).addEventListener("click", (e) => { const v = e.target.dataset && e.target.dataset.v; if (v) { G[key] = v; drawGraph(); } });
 $("gclear").onclick = () => { G.sel.clear(); drawGraph(); };
 function applyView() { $("gview").setAttribute("transform", `translate(${view.x},${view.y}) scale(${view.s})`); }
-function fitGraph() { view.s = 1; view.x = 0; view.y = 74; applyView(); }
+// Fit the whole diagram under the bar: full size when it fits, shrunk to the height when it
+// does not (a phone on its side), and centred across.
+function fitGraph() {
+  const box = $("diagram"); const top = $("gbar").offsetHeight + 6; const room = box.clientHeight - top - 12;
+  view.s = Math.min(1, room / Math.max(1, G.h));
+  view.x = Math.max(0, (box.clientWidth - G.w * view.s) / 2); view.y = top; applyView();
+}
+// A rotation changes the node size itself, so the diagram is rebuilt rather than glided.
+function resetGraph() {
+  for (const v of G.nodes.values()) v.el.remove(); for (const v of G.wires.values()) v.el.remove();
+  G.nodes.clear(); G.wires.clear(); G.drawn = false; NH = landscape() ? 34 : 40;
+}
+NH = landscape() ? 34 : 40;
 $("fit").onclick = () => fitGraph();
 { // one finger pans, two pinch; a tap toggles a node in the selection, a long press opens it
   const pts = new Map(); let start = null; let longT = 0; const box = $("diagram");
@@ -576,7 +613,10 @@ function closeSheet() { $("sheet").classList.remove("open"); }
 $("sheet").onclick = (e) => { if (e.target === $("sheet")) closeSheet(); };
 
 function toast(msg) { const t = $("toast"); t.textContent = msg; t.classList.add("show"); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove("show"), 2200); }
-window.addEventListener("resize", () => { if (S.layer === "graph") drawGraph(); for (const set of subs.values()) for (const w of set) w.update(); movePill(); });
+let lastOrient = landscape();
+window.addEventListener("resize", () => {
+  if (landscape() !== lastOrient) { lastOrient = landscape(); resetGraph(); }
+  if (S.layer === "graph") { drawGraph(); fitGraph(); } for (const set of subs.values()) for (const w of set) w.update(); movePill(); });
 
 // ---- demo data (?demo): what a URX44 sends, for looking at the page alone ----
 function demoText(id, v) {
