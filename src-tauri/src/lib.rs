@@ -13,6 +13,7 @@ mod instance;
 mod keepawake;
 mod midi;
 mod midiwin;
+mod remote;
 mod vd;
 mod winfit;
 mod winstate;
@@ -1274,6 +1275,32 @@ fn midi_send(state: State<midi::MidiState>, bytes: Vec<u8>) -> Result<(), String
     midi::send(&state, bytes)
 }
 
+// Phone remote (remote.rs): a LAN server the main page starts, relays through, and stops.
+#[tauri::command]
+fn remote_start(
+    webview: tauri::Webview,
+    state: State<remote::RemoteState>,
+    port: u16,
+    pin: String,
+    channel: tauri::ipc::Channel<remote::RemoteEvent>,
+) -> Result<remote::RemoteInfo, String> {
+    remote::start(&state, webview.label(), port, pin, channel)
+}
+
+#[tauri::command]
+fn remote_send(
+    state: State<remote::RemoteState>,
+    text: String,
+    client: Option<u32>,
+) -> Result<(), String> {
+    remote::send(&state, &text, client)
+}
+
+#[tauri::command]
+fn remote_stop(state: State<remote::RemoteState>) {
+    remote::stop(&state);
+}
+
 // Take or release the idle-sleep hold (Preferences > Computer sleep). A local OS
 // call with no round-trip, so it stays synchronous like the MIDI bridge.
 #[tauri::command]
@@ -1437,6 +1464,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .manage(vd::VdState::default())
         .manage(midi::MidiState::default())
+        .manage(remote::RemoteState::default())
         .manage(midiwin::MidiUiState::default())
         .manage(keepawake::KeepAwakeState::default())
         .manage(fileaccess::FileAccess::default())
@@ -1542,6 +1570,7 @@ pub fn run() {
         app.state::<vd::VdState>().note_page_load(label);
         vd::shutdown_owned_by(&app.state::<vd::VdState>(), label);
         midi::close_owned_by(&app.state::<midi::MidiState>(), label);
+        remote::close_owned_by(&app.state::<remote::RemoteState>(), label);
         // The idle-sleep hold belongs here for the same reason and is the least visible of
         // the three: the frontend takes it only while Live sync is up, so a reload during a
         // session would otherwise leave the machine awake for as long as the app runs, with
@@ -1634,6 +1663,9 @@ pub fn run() {
             midi_open_output,
             midi_close_output,
             midi_send,
+            remote_start,
+            remote_send,
+            remote_stop,
             midiwin::open_midi_window,
             midiwin::close_midi_window,
             midiwin::focus_midi_window,
