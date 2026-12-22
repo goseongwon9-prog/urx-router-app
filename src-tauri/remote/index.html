@@ -35,18 +35,19 @@
   .page.show { display:flex; }
   #strips { flex:1; display:flex; overflow-x:auto; }
   #master { flex:0 0 auto; display:flex; border-left:2px solid var(--line); background:#1a1c20; }
-  .strip { flex:0 0 74px; width:74px; display:flex; flex-direction:column; align-items:center; gap:6px; padding:8px 4px 10px;
+  .strip { flex:1 0 74px; width:74px; max-width:120px; display:flex; flex-direction:column; align-items:center; gap:6px; padding:8px 4px 10px;
            border-right:1px solid var(--line); overflow:hidden;
-           transition:flex-basis var(--glide), width var(--glide), padding var(--glide), opacity .35s; }
-  .strip.gone { flex-basis:0; width:0; padding-left:0; padding-right:0; opacity:0; border-right-width:0; }
+           transition:flex-basis var(--glide), flex-grow var(--glide), max-width var(--glide), width var(--glide), padding var(--glide), opacity .35s; }
+  .strip.master { flex:0 0 74px; }
+  .strip.gone { flex-basis:0; flex-grow:0; max-width:0; width:0; padding-left:0; padding-right:0; opacity:0; border-right-width:0; }
   .name { width:100%; text-align:center; font-size:12px; font-weight:700; padding:5px 0; border-radius:6px; background:var(--panel); white-space:nowrap; }
-  .btn { width:56px; flex:0 0 auto; padding:6px 0; border-radius:6px; font-size:11px; font-weight:700; background:var(--panel); color:var(--dim);
+  .btn { width:calc(100% - 10px); max-width:80px; flex:0 0 auto; padding:6px 0; border-radius:6px; font-size:11px; font-weight:700; background:var(--panel); color:var(--dim);
          border:1px solid var(--line); transition:background .25s, color .25s, border-color .25s, opacity .3s; }
   .btn.on { background:var(--on); color:#08210f; border-color:var(--on); }
   .btn.pre.on { background:var(--pre); color:#2a1800; border-color:var(--pre); }
   .btn.cue.on { background:var(--cue); color:#041a30; border-color:var(--cue); }
   .btn.off { opacity:0; pointer-events:none; }
-  .pan { width:58px; height:18px; flex:0 0 auto; position:relative; border-radius:9px; background:var(--panel); touch-action:none; transition:opacity .3s; }
+  .pan { width:calc(100% - 8px); max-width:84px; height:18px; flex:0 0 auto; position:relative; border-radius:9px; background:var(--panel); touch-action:none; transition:opacity .3s; }
   .pan.off { opacity:0; pointer-events:none; }
   .pan i { position:absolute; left:2px; top:3px; width:4px; height:12px; border-radius:2px; background:var(--text); transition:transform var(--glide); }
   .pan::after { content:""; position:absolute; left:50%; top:2px; width:1px; height:14px; background:var(--line); }
@@ -143,6 +144,24 @@
     #gchips { flex:1; min-width:0; }
     #legend { display:none; }
     #sheet .body { max-height:92%; }
+  }
+  /* Tablets: the same layout, grown to the screen — bigger targets and type, wider strips. */
+  @media (min-width: 700px) and (min-height: 700px) {
+    #top { padding:14px 16px 8px; } #title { font-size:17px; } #live { top:13px; right:16px; font-size:12px; }
+    #tabs { padding:6px 14px 10px; gap:8px; } .tab, #pill { height:40px; } .tab { padding:0 18px; font-size:15px; }
+    .strip { flex-basis:88px; max-width:150px; gap:9px; padding:10px 6px 14px; }
+    .strip.master { flex:0 0 110px; }
+    .name { font-size:14px; padding:8px 0; }
+    .btn { max-width:110px; padding:10px 0; font-size:13px; border-radius:8px; }
+    .pan { height:24px; border-radius:12px; } .pan i { top:4px; height:16px; } .pan::after { top:3px; height:18px; }
+    .fader { width:64px; }
+    .fader .track { width:8px; margin-left:-4px; }
+    .fader .cap { top:-9px; height:38px; } .fader .cap::after { top:18px; }
+    .db { font-size:13px; height:16px; }
+    .row { padding:11px 0; } .row .lbl { font-size:15px; } .row .val { font-size:14px; }
+    #sheet h2 { font-size:20px; }
+    #gbar { padding:12px 16px; } .seg button { padding:7px 14px; font-size:14px; } #gchips .chip { font-size:14px; padding:6px 10px 6px 12px; }
+    #legend { font-size:13px; } #fit { font-size:14px; padding:9px 14px; }
   }
 </style>
 </head>
@@ -405,8 +424,15 @@ function layoutGraph(list) {
   // Wide screens stop the nodes growing: past ~170px a box only spreads its label out.
   NW = Math.min(170, Math.max(70, (w - 16 - GAP * (COLS.length - 1)) / COLS.length));
   const cols = COLS.map((c) => list.filter((n) => colOf(n) === c).sort((a, b) => a.y - b.y));
-  const tall = Math.max(1, ...cols.map((c) => c.length)) * (NH + (landscape() ? 6 : 12));
-  G.w = 16 + COLS.length * NW + GAP * (COLS.length - 1); G.h = tall;
+  const box = $("diagram"); const room = box.clientHeight - $("gbar").offsetHeight - 18;
+  const width = 16 + COLS.length * NW + GAP * (COLS.length - 1);
+  // A big screen first scales the drawing up to its width, then spends the height left over on
+  // row spacing (up to double) — so a tablet's diagram fills the screen instead of a corner of it.
+  const grow = Math.min(1.8, Math.max(1, (box.clientWidth - 16) / width));
+  const rows = Math.max(1, ...cols.map((c) => c.length));
+  const base = rows * (NH + (landscape() ? 6 : 12));
+  const tall = Math.max(base, Math.min(base * 2, room / grow));
+  G.w = width; G.h = tall; G.grow = grow;
   const pos = new Map();
   cols.forEach((col, ci) => {
     const step = tall / Math.max(1, col.length);
@@ -531,7 +557,7 @@ function applyView() { $("gview").setAttribute("transform", `translate(${view.x}
 // does not (a phone on its side), and centred across.
 function fitGraph() {
   const box = $("diagram"); const top = $("gbar").offsetHeight + 6; const room = box.clientHeight - top - 12;
-  view.s = Math.min(1, room / Math.max(1, G.h));
+  view.s = Math.min(G.grow || 1, room / Math.max(1, G.h));
   view.x = Math.max(0, (box.clientWidth - G.w * view.s) / 2); view.y = top; applyView();
 }
 // A rotation changes the node size itself, so the diagram is rebuilt rather than glided.
