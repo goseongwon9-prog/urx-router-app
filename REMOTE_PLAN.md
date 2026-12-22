@@ -105,9 +105,11 @@ URX44를 연결한 컴퓨터의 URX Router를 **휴대폰으로 조작**한다.
 - [x] GATE/COMP/EQ/DUCKER 조정 화면 (12-22): 상세 시트 위쪽 「전체 / GATE / COMP / EQ」. 그래프는 `src/ui/remote-plot.ts`가 앱 조정 화면 코드(`dyn-registry.ts`)로 그린 호출을 보내 폰이 다시 그린다. EQ는 밴드 4개 전환. 그래프 아래에 그 화면의 값, 「설정」에 나머지(Auto Makeup, 1-knob, Band ON 등)
 - [x] 머리말에 장비의 현재 씬 번호(`SCENE 05`) (12-22)
 - [ ] 조정 화면 다듬기: 그래프를 손가락으로 끌어 Threshold·EQ 밴드 조정, GR 미터·입력 점(미터 구독 필요), GEQ(그래프 없음) 화면
+- [ ] **Claude 연결 A (MCP)** — 실기 테스트 다음 순서(12-22 결정). 4-5 참고
 - [ ] 2단계(B): 카탈로그 밖 조작 (씬 리콜, Input Source, Output Patch, 라우팅 선 편집, 샘플레이트)
 - [ ] APK 단계 보안: PC 화면 QR로 긴 무작위 키를 넘겨 메시지 전체를 암호화(AES-GCM), PIN 실패 잠금을 기기별로. 브라우저는 `http://`에서 `crypto.subtle`을 못 쓰므로 페이지 단계에서는 불가(12-22 결정)
 - [ ] 3단계: Android APK (Tauri Android 또는 WebView 래퍼). 자동 재연결, 여러 기기 동시 접속 다듬기
+- [ ] Claude 연결 B: APK 안의 Claude 버튼(글·음성 요청 → Claude API 도구 호출). A에서 다듬은 도구를 그대로 쓴다
 - [ ] 레벨 미터 표시 (`vd_meters_subscribe` 재사용 검토)
 
 ## 4. 구현 위치와 실기 테스트
@@ -179,6 +181,20 @@ URX44를 연결한 컴퓨터의 URX Router를 **휴대폰으로 조작**한다.
 
 - 폰 페이지만 볼 때: `src-tauri/remote/index.html?demo&layer=mix1`(`layer=graph&sel=ch1`, `node=ch1` 가능).
 - 주소가 VPN 쪽 IP로 나오면 VPN을 끄거나 `ipconfig`의 Wi-Fi IP로 접속한다.
+
+### 4-5. Claude 연결 계획 (12-22 결정)
+
+순서: ① Windows 실기 테스트 → ② A: MCP → ③ 2단계(B) 패치·라우팅 편집 → ④ APK + B(Claude 버튼).
+
+**A: MCP 서버**
+- PC에서 도는 작은 프로그램이 폰처럼 리모컨 서버(`ws://127.0.0.1:8765/ws`)에 PIN으로 접속하고, Claude Code / Claude Desktop에 도구를 내놓는다. 앱 쪽 쓰기 경로·거절은 그대로 적용된다.
+- 도구 후보: 노드·컨트롤 목록 조회, 현재 값 조회(표시 문자열 포함), 여러 값 한 번에 바꾸기, 연결도(graph) 조회, 현재 씬.
+- **단위 변환**: 프로토콜 값은 0..1이다. Claude는 dB·Hz·ms·L/R로 말하므로, 실제 단위 ↔ 0..1 변환을 붙인다(레벨은 `posToLevel`의 역, 다이내믹스·EQ는 `dynToPos`/`dynFromPos` 등 앱 함수 재사용).
+- **안전장치**: 적용 전 바뀔 목록을 보여 주고 확인받기, 레벨 급상승 제한, 작업 전 씬 저장 안내.
+- 한계: 지금 바꿀 수 있는 것은 레벨·송출(양, PRE/POST, 뮤트)·팬·GATE/COMP/EQ다. 입력 소스·출력 패치·라우팅 선 편집은 ③ 이후에 Claude도 할 수 있다.
+
+**B: APK 안의 Claude 버튼**
+- 폰에서 글·음성 요청 → Claude API(도구 사용) → 같은 도구로 적용. API 사용료와 인증이 따로 필요하다.
 
 ## 5. 환경 준비
 
