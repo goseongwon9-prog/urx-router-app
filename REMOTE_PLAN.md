@@ -63,7 +63,7 @@ URX44를 연결한 컴퓨터의 URX Router를 **휴대폰으로 조작**한다.
 |---|---|
 | `layout` | `{nodes:[{id,label,kind}], controls:[{id,node,param,scope,kind,label}]}`. 모델이나 컨트롤 집합이 바뀌면 다시 보낸다 |
 | `state` | `{v:{id:0..1}, x:{id:"표시 문자열"}, live:bool}`. 변경분만 보내고, 처음에는 전체를 보낸다 |
-| `graph` | `{nodes:[{id,label,sub?,column,y}], wires:[{from,to,on}]}`. 노드는 숨김(`plan.hidden`)을 빼고 보낸다. `column`은 input/channel/bus/output, `y`는 `plan.positions[id].y`(열 안 순서용). 선은 `plan.connections`의 `"node:port"`에서 노드 id만 쓴다 |
+| `graph` | `{nodes:[{id,label,sub?,column,y}], wires:[{from,to,on,tap?}]}`. `tap`은 `params.tap`("pre"/"post")을 그대로 보낸다. PRE는 점선, POST나 항상 POST인 선은 실선, 꺼진 송출(`on:false`)은 가늘고 흐린 실선으로 그린다. 노드는 숨김(`plan.hidden`)을 빼고 보낸다. `column`은 input/channel/bus/output, `y`는 `plan.positions[id].y`(열 안 순서용). 선은 `plan.connections`의 `"node:port"`에서 노드 id만 쓴다 |
 | `refused` | `{id, msg}`. 차단 사유를 담는다(`blocked()`·`refuses()` 결과) |
 
 컨트롤 id 규칙(`src/core/midi/controls.ts`):
